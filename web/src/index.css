@@ -1,13 +1,19 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Plus Jakarta Sans", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+  --font-sans: "Plus Jakarta Sans", "Noto Sans SC", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", "Noto Sans SC", ui-monospace, monospace;
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.55;
+  --text-sm: 0.9375rem;
+  --text-sm--line-height: 1.6;
+  --text-base: 1rem;
+  --text-base--line-height: 1.6;
 }
 
 @layer base {
   html {
-    font-size: 15px;
+    font-size: 16px;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
@@ -17,7 +23,7 @@
     font-family: var(--font-sans);
     background-color: #eef2f7;
     color: #0f172a;
-    line-height: 1.55;
+    line-height: 1.6;
   }
 
   input,
@@ -29,8 +35,12 @@
 
   input::placeholder,
   textarea::placeholder {
-    color: #64748b;
-    opacity: 0.85;
+    color: #475569;
+    opacity: 0.9;
+  }
+
+  .font-mono {
+    font-variant-numeric: tabular-nums;
   }
 }
 

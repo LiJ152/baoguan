@@ -34,33 +34,34 @@ export const FieldTooltip: React.FC<FieldTooltipProps> = ({ fieldKey, enabled = 
           setOpen((v) => !v);
         }}
         title={`查看「${guide.title}」填报口诀`}
-        className="text-slate-500 hover:text-blue-600 transition-colors focus:outline-none"
+        className="text-blue-600 hover:text-blue-800 transition-colors focus:outline-none"
       >
-        <HelpCircle className="w-3.5 h-3.5" />
+        <HelpCircle className="w-4 h-4" />
       </button>
 
       {open && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="absolute left-0 top-6 z-40 w-80 rounded-xl bg-white text-slate-900 p-4 shadow-xl border border-slate-200 text-left space-y-2.5 text-[13px] leading-relaxed"
+          className="absolute left-0 top-6 z-40 w-88 rounded-xl bg-white text-slate-900 p-4 shadow-xl border border-slate-300 text-left space-y-2.5 text-sm leading-relaxed"
         >
-          <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-            <span className="font-bold text-slate-900">{guide.title}</span>
+          <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+            <span className="font-bold text-slate-950">{guide.title}</span>
             <button
               type="button"
+              aria-label="关闭提示"
               onClick={() => setOpen(false)}
-              className="text-slate-400 hover:text-slate-600"
+              className="text-slate-600 hover:text-slate-900"
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
-          <p className="text-slate-600">{guide.plainExplain}</p>
-          <div className="text-slate-700 bg-blue-50/70 rounded-lg px-2.5 py-1.5 border border-blue-100">
-            <span className="font-semibold text-blue-800">去哪找：</span>
+          <p className="text-slate-800">{guide.plainExplain}</p>
+          <div className="text-slate-800 bg-blue-50 rounded-lg px-3 py-2 border border-blue-200 text-xs">
+            <span className="font-bold text-blue-900">去哪找：</span>
             {guide.whereToFind}
           </div>
-          <div className="text-amber-900 bg-amber-50/80 rounded-lg px-2.5 py-1.5 border border-amber-200/70">
-            <span className="font-semibold">避坑：</span>
+          <div className="text-amber-950 bg-amber-50 rounded-lg px-3 py-2 border border-amber-300 text-xs">
+            <span className="font-bold">避坑：</span>
             {guide.pitfall}
           </div>
         </div>

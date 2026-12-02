@@ -1,4 +1,4 @@
-import React from 'react';
+﻿import React from 'react';
 import { X, Printer, FileSpreadsheet } from 'lucide-react';
 import { Declaration } from '@shared/types/index.js';
 import { calculateDeclarationTaxes } from '@shared/tax/taxCalculator.js';
@@ -31,7 +31,7 @@ export const DraftPreviewModal: React.FC<DraftPreviewModalProps> = ({
             <h3 className="text-base font-semibold text-slate-900">
               海关{isImport ? '进口' : '出口'}货物报关单（核对草单）
             </h3>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-slate-700">
               可直接打印或选择浏览器打印里的「另存为 PDF」，发给客户确认签字
             </p>
           </div>
@@ -50,7 +50,8 @@ export const DraftPreviewModal: React.FC<DraftPreviewModalProps> = ({
             </button>
             <button
               onClick={onClose}
-              className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-200/70 rounded-lg"
+              aria-label="关闭草单预览"
+              className="p-1.5 text-slate-700 hover:text-slate-950 hover:bg-slate-200/70 rounded-lg"
             >
               <X className="w-5 h-5" />
             </button>
@@ -67,7 +68,7 @@ export const DraftPreviewModal: React.FC<DraftPreviewModalProps> = ({
               <h1 className="text-lg font-bold tracking-widest">
                 中华人民共和国海关{isImport ? '进口' : '出口'}货物报关单（草单）
               </h1>
-              <div className="flex justify-between text-[11px] text-slate-600 mt-1.5 px-1">
+              <div className="flex justify-between text-xs text-slate-600 mt-1.5 px-1">
                 <span>内部业务编号：{declaration.internalNo || '-'}</span>
                 <span>预录入编号：草单核对版（非正式申报回执）</span>
                 <span>申报日期：{declaration.declareDate || '-'}</span>
@@ -79,46 +80,46 @@ export const DraftPreviewModal: React.FC<DraftPreviewModalProps> = ({
               <tbody>
                 <tr>
                   <td className="border border-slate-700 p-1.5 w-1/4">
-                    <div className="text-[10px] text-slate-500">境内收发货人</div>
+                    <div className="text-xs text-slate-700">境内收发货人</div>
                     <div className="font-semibold mt-0.5">{declaration.domesticConsignee || '-'}</div>
-                    <div className="text-[10px] font-mono text-slate-600">
+                    <div className="text-xs font-mono text-slate-600">
                       信用代码：{declaration.domesticCreditCode || '-'}
                     </div>
                   </td>
                   <td className="border border-slate-700 p-1.5 w-1/4">
-                    <div className="text-[10px] text-slate-500">{isImport ? '进境关别' : '出境关别'}</div>
+                    <div className="text-xs text-slate-700">{isImport ? '进境关别' : '出境关别'}</div>
                     <div className="font-medium mt-0.5">{declaration.entryPort || '-'}</div>
                   </td>
                   <td className="border border-slate-700 p-1.5 w-1/4">
-                    <div className="text-[10px] text-slate-500">{isImport ? '进口日期' : '出口日期'}</div>
+                    <div className="text-xs text-slate-700">{isImport ? '进口日期' : '出口日期'}</div>
                     <div className="font-medium mt-0.5">{declaration.importExportDate || '-'}</div>
                   </td>
                   <td className="border border-slate-700 p-1.5 w-1/4">
-                    <div className="text-[10px] text-slate-500">申报地海关</div>
+                    <div className="text-xs text-slate-700">申报地海关</div>
                     <div className="font-medium mt-0.5">{declaration.declarePort || '-'}</div>
                   </td>
                 </tr>
                 <tr>
                   <td className="border border-slate-700 p-1.5">
-                    <div className="text-[10px] text-slate-500">境外收发货人</div>
+                    <div className="text-xs text-slate-700">境外收发货人</div>
                     <div className="font-medium mt-0.5 break-words">{declaration.overseasConsignor || '-'}</div>
                   </td>
                   <td className="border border-slate-700 p-1.5">
-                    <div className="text-[10px] text-slate-500">运输方式</div>
+                    <div className="text-xs text-slate-700">运输方式</div>
                     <div className="font-medium mt-0.5">{declaration.transportMode || '-'}</div>
                   </td>
                   <td className="border border-slate-700 p-1.5">
-                    <div className="text-[10px] text-slate-500">运输工具名称及航次号</div>
+                    <div className="text-xs text-slate-700">运输工具名称及航次号</div>
                     <div className="font-medium mt-0.5">{declaration.vesselName || '-'}</div>
                   </td>
                   <td className="border border-slate-700 p-1.5">
-                    <div className="text-[10px] text-slate-500">提运单号</div>
+                    <div className="text-xs text-slate-700">提运单号</div>
                     <div className="font-semibold font-mono mt-0.5">{declaration.blNo || '-'}</div>
                   </td>
                 </tr>
                 <tr>
                   <td className="border border-slate-700 p-1.5">
-                    <div className="text-[10px] text-slate-500">
+                    <div className="text-xs text-slate-700">
                       {isImport ? '消费使用单位' : '生产销售单位'}
                     </div>
                     <div className="font-medium mt-0.5">
@@ -126,59 +127,59 @@ export const DraftPreviewModal: React.FC<DraftPreviewModalProps> = ({
                     </div>
                   </td>
                   <td className="border border-slate-700 p-1.5">
-                    <div className="text-[10px] text-slate-500">监管方式</div>
+                    <div className="text-xs text-slate-700">监管方式</div>
                     <div className="font-medium mt-0.5">{declaration.tradeMode || '-'}</div>
                   </td>
                   <td className="border border-slate-700 p-1.5">
-                    <div className="text-[10px] text-slate-500">征免性质</div>
+                    <div className="text-xs text-slate-700">征免性质</div>
                     <div className="font-medium mt-0.5">{declaration.levyNature || '-'}</div>
                   </td>
                   <td className="border border-slate-700 p-1.5">
-                    <div className="text-[10px] text-slate-500">合同协议号</div>
+                    <div className="text-xs text-slate-700">合同协议号</div>
                     <div className="font-medium font-mono mt-0.5">{declaration.contractNo || '-'}</div>
                   </td>
                 </tr>
                 <tr>
                   <td className="border border-slate-700 p-1.5">
-                    <div className="text-[10px] text-slate-500">贸易国（地区）</div>
+                    <div className="text-xs text-slate-700">贸易国（地区）</div>
                     <div className="font-medium mt-0.5">{declaration.tradeCountry || '-'}</div>
                   </td>
                   <td className="border border-slate-700 p-1.5">
-                    <div className="text-[10px] text-slate-500">
+                    <div className="text-xs text-slate-700">
                       {isImport ? '启运国（地区）' : '运抵国（地区）'}
                     </div>
                     <div className="font-medium mt-0.5">{declaration.originOrDestCountry || '-'}</div>
                   </td>
                   <td className="border border-slate-700 p-1.5">
-                    <div className="text-[10px] text-slate-500">{isImport ? '经停港/装货港' : '指运港'}</div>
+                    <div className="text-xs text-slate-700">{isImport ? '经停港/装货港' : '指运港'}</div>
                     <div className="font-medium mt-0.5">{declaration.portOfLoadingOrDest || '-'}</div>
                   </td>
                   <td className="border border-slate-700 p-1.5">
-                    <div className="text-[10px] text-slate-500">集装箱号</div>
+                    <div className="text-xs text-slate-700">集装箱号</div>
                     <div className="font-medium font-mono mt-0.5">{declaration.containerNo || '-'}</div>
                   </td>
                 </tr>
                 <tr>
                   <td className="border border-slate-700 p-1.5">
-                    <div className="text-[10px] text-slate-500">包装种类 / 件数</div>
+                    <div className="text-xs text-slate-700">包装种类 / 件数</div>
                     <div className="font-medium mt-0.5">
                       {declaration.packageType || '-'} / <strong>{declaration.packages}</strong> 件
                     </div>
                   </td>
                   <td className="border border-slate-700 p-1.5">
-                    <div className="text-[10px] text-slate-500">毛重(千克) / 净重(千克)</div>
+                    <div className="text-xs text-slate-700">毛重(千克) / 净重(千克)</div>
                     <div className="font-medium mt-0.5">
                       毛重 <strong>{declaration.grossWeight}</strong> / 净重 <strong>{declaration.netWeight}</strong>
                     </div>
                   </td>
                   <td className="border border-slate-700 p-1.5">
-                    <div className="text-[10px] text-slate-500">成交方式 / 币制</div>
+                    <div className="text-xs text-slate-700">成交方式 / 币制</div>
                     <div className="font-semibold mt-0.5">
                       {declaration.incoterm} · {declaration.currency}（汇率 {declaration.exchangeRate}）
                     </div>
                   </td>
                   <td className="border border-slate-700 p-1.5">
-                    <div className="text-[10px] text-slate-500">运费 / 保费 / 杂费</div>
+                    <div className="text-xs text-slate-700">运费 / 保费 / 杂费</div>
                     <div className="font-medium mt-0.5">
                       运:{declaration.freight || 0} / 保:{declaration.insurance || 0} / 杂:{declaration.otherFee || 0}
                     </div>
@@ -186,7 +187,7 @@ export const DraftPreviewModal: React.FC<DraftPreviewModalProps> = ({
                 </tr>
                 <tr>
                   <td colSpan={4} className="border border-slate-700 p-1.5">
-                    <span className="text-[10px] text-slate-500 mr-2">标记唛码及备注：</span>
+                    <span className="text-xs text-slate-700 mr-2">标记唛码及备注：</span>
                     <span>{declaration.marksAndRemarks || 'N/M'}</span>
                   </td>
                 </tr>
@@ -196,7 +197,7 @@ export const DraftPreviewModal: React.FC<DraftPreviewModalProps> = ({
             {/* 商品明细表 */}
             <table className="w-full border-collapse border-x border-b border-slate-800 mt-0">
               <thead>
-                <tr className="bg-slate-100 text-[11px]">
+                <tr className="bg-slate-100 text-xs">
                   <th className="border border-slate-700 p-1.5 w-10">项号</th>
                   <th className="border border-slate-700 p-1.5 w-24">商品编号</th>
                   <th className="border border-slate-700 p-1.5">商品名称及规格型号（规范申报要素）</th>
@@ -214,22 +215,22 @@ export const DraftPreviewModal: React.FC<DraftPreviewModalProps> = ({
                     <td className="border border-slate-700 p-1.5 font-mono font-semibold">
                       {item.hsCode || '-'}
                       {item.regulatoryConditions && (
-                        <div className="text-[10px] text-amber-700 mt-0.5">监管:{item.regulatoryConditions}</div>
+                        <div className="text-xs text-amber-700 mt-0.5">监管:{item.regulatoryConditions}</div>
                       )}
                     </td>
                     <td className="border border-slate-700 p-1.5">
                       <div className="font-semibold">{item.name}</div>
-                      <div className="text-[11px] text-slate-700 break-all mt-0.5">{item.specModel || '-'}</div>
+                      <div className="text-xs text-slate-700 break-all mt-0.5">{item.specModel || '-'}</div>
                     </td>
                     <td className="border border-slate-700 p-1.5">
                       <div>
                         {item.qty} {item.unit}
                       </div>
-                      <div className="text-[10px] text-slate-600">
+                      <div className="text-xs text-slate-600">
                         法1: {item.legalQty1} {item.legalUnit1}
                       </div>
                       {item.legalQty2 ? (
-                        <div className="text-[10px] text-slate-600">
+                        <div className="text-xs text-slate-600">
                           法2: {item.legalQty2} {item.legalUnit2}
                         </div>
                       ) : null}
@@ -252,7 +253,7 @@ export const DraftPreviewModal: React.FC<DraftPreviewModalProps> = ({
                   <td className="border border-slate-700 p-1.5 font-mono text-right">
                     {totalForeign.toFixed(2)}
                   </td>
-                  <td colSpan={3} className="border border-slate-700 p-1.5 text-[11px] font-normal">
+                  <td colSpan={3} className="border border-slate-700 p-1.5 text-xs font-normal">
                     {isImport
                       ? `参考税费合计：¥${tax.totalTax.toFixed(2)}（关 ¥${tax.totalDuty.toFixed(2)} + 增 ¥${tax.totalVat.toFixed(2)}${tax.totalConsumptionTax > 0 ? ` + 消 ¥${tax.totalConsumptionTax.toFixed(2)}` : ''}）`
                       : `参考离岸折合人民币：¥${tax.totalDutiableValueCny.toFixed(2)}`}
@@ -262,7 +263,7 @@ export const DraftPreviewModal: React.FC<DraftPreviewModalProps> = ({
             </table>
 
             {/* 底部三项确认与签字栏 */}
-            <div className="border-x border-b border-slate-800 p-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="border-x border-b border-slate-800 p-2 flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex gap-5">
                 <span>特殊关系确认：{declaration.specialRelationshipConfirm ? '☑ 是' : '☐ 否'}</span>
                 <span>价格影响确认：{declaration.priceImpactConfirm ? '☑ 是' : '☐ 否'}</span>

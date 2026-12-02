@@ -116,15 +116,15 @@ export const AbilityRadarCard: React.FC<AbilityRadarCardProps> = ({
                     x={lbl.x}
                     y={lbl.y - 4}
                     textAnchor="middle"
-                    className="fill-slate-800 text-[12px] font-bold"
+                    className="fill-slate-900 text-[13px] font-bold"
                   >
                     {d.shortLabel}
                   </text>
                   <text
                     x={lbl.x}
-                    y={lbl.y + 11}
+                    y={lbl.y + 13}
                     textAnchor="middle"
-                    className={`text-[11px] font-mono font-bold ${
+                    className={`text-[12px] font-mono font-bold ${
                       isWeak ? 'fill-amber-700' : 'fill-blue-700'
                     }`}
                   >
@@ -253,7 +253,7 @@ export const AbilityRadarCard: React.FC<AbilityRadarCardProps> = ({
           }`}
         >
           <div className="flex items-center gap-2.5 min-w-0">
-            <Award className={`w-6 h-6 shrink-0 ${allPassed ? 'text-amber-300' : 'text-slate-500'}`} />
+            <Award className={`w-6 h-6 shrink-0 ${allPassed ? 'text-amber-300' : 'text-slate-600'}`} />
             <div className="min-w-0">
               <div className="text-xs font-bold truncate">
                 {allPassed ? '🎉 恭喜出师！电子结业证书已解锁' : '通关学院 · 电子结业证书'}

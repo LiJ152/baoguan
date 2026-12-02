@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+﻿import React, { useEffect, useState } from 'react';
 import { Award, Printer, X, ShieldCheck } from 'lucide-react';
 import { TrainingOverview } from '@shared/types/training.js';
 
@@ -67,7 +67,7 @@ export const CertificateModal: React.FC<CertificateModalProps> = ({ open, overvi
               type="button"
               onClick={onClose}
               aria-label="关闭弹窗"
-              className="p-1 text-slate-500 hover:text-slate-900 rounded"
+              className="p-1 text-slate-700 hover:text-slate-900 rounded"
             >
               <X className="w-5 h-5" />
             </button>

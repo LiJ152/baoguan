@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FileText, Package, Ship, Cpu, Copy, Check, ArrowUpRight, Compass } from 'lucide-react';
 import { SimulatedDocument } from '@shared/types/training.js';
 import { matchDocumentTarget } from '@shared/training/docFieldMatcher.js';
@@ -216,7 +216,7 @@ export const SimulatedDocViewer: React.FC<SimulatedDocViewerProps> = ({
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
                   <span>SELLER / SHIPPER（卖方/发方）</span>
                   {isSectionMatched('seller') && (
-                    <span className="px-1.5 py-0.5 rounded bg-amber-200 text-amber-950 font-bold text-[11px]">
+                    <span className="px-1.5 py-0.5 rounded bg-amber-200 text-amber-950 font-bold text-xs">
                       对应当前格子
                     </span>
                   )}
@@ -246,7 +246,7 @@ export const SimulatedDocViewer: React.FC<SimulatedDocViewerProps> = ({
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
                   <span>BUYER / CONSIGNEE（买方/收方）</span>
                   {isSectionMatched('buyer') && (
-                    <span className="px-1.5 py-0.5 rounded bg-amber-200 text-amber-950 font-bold text-[11px]">
+                    <span className="px-1.5 py-0.5 rounded bg-amber-200 text-amber-950 font-bold text-xs">
                       对应当前格子
                     </span>
                   )}
@@ -289,7 +289,7 @@ export const SimulatedDocViewer: React.FC<SimulatedDocViewerProps> = ({
                   <div className="flex items-center gap-1.5 shrink-0">
                     <span className="text-slate-700 font-medium">{h.label}</span>
                     {matched && (
-                      <span className="px-1.5 py-0.5 rounded bg-amber-200 text-amber-950 font-bold text-[11px]">
+                      <span className="px-1.5 py-0.5 rounded bg-amber-200 text-amber-950 font-bold text-xs">
                         当前项
                       </span>
                     )}

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+﻿import React, { useState } from 'react';
 import {
   CheckCircle2,
   XCircle,
@@ -118,7 +118,7 @@ export const CustomsReceiptCard: React.FC<CustomsReceiptCardProps> = ({ receipt 
             <ul className="space-y-1 text-xs text-slate-700 leading-relaxed">
               {receipt.actionItems.map((line, idx) => (
                 <li key={idx} className="flex items-start gap-1.5">
-                  <span className="text-slate-500 font-mono">•</span>
+                  <span className="text-slate-700 font-mono">•</span>
                   <span>{line}</span>
                 </li>
               ))}

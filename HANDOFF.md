@@ -41,10 +41,10 @@
 2. **视觉层级升级（解决“白茫茫无主次”）**：
    - 确立**深海蓝渐变顶栏 & Hero 看板 + 琥珀金强调色 + 立体微点阵单据桌面（`.doc-desk-bg`）+ 卡片投影（`.card-elevated`）**设计体系。
    - 关卡卡片统一左侧彩色状态条，主次分明。
-3. **字体与清晰度全站通盘优化（最近一次刚完成）**：
-   - `web/index.html` 与 `web/src/index.css` 接入 **Google Fonts**：`Plus Jakarta Sans`（英数标题）+ `Noto Sans SC`（思源黑体中文）+ `JetBrains Mono`（编码/金额/单号）。
-   - 全站基础字号提升至 `15px`，清零过小字号（`10px/11px`）和看不清的浅灰字（`slate-400`），表单标签统一加粗加深至 `13px text-slate-700`，并修复了深色税费卡上的文字对比度。
-   - 已通过 `npx tsc --noEmit`（0 报错）和 `npm run build`。
+3. **本地离线 Google Fonts 与全站字阶清晰度彻底重构**：
+   - 使用 `@fontsource/plus-jakarta-sans` + `@fontsource/noto-sans-sc`（思源黑体）+ `@fontsource/jetbrains-mono` 直接打包进本地项目，**100% 离线秒开、彻底告别外网字体加载失败**。
+   - `html` 恢复标准 `16px`，Tailwind v4 `@theme` 将全局小提示字阶 `text-xs` 抬升至 `13px`、`text-sm` 抬升至 `15px`、`text-base` 为 `16px`，等宽数字启用 `tabular-nums`。
+   - 全站 18 个页面与弹窗清零所有 `10/11px` 蚂蚁字及发虚浅灰 `slate-400/500`，同步优化口诀气泡、草单预览与 AI 老师傅（适配 DeepSeek 长篇回复）阅读体验。
 
 ---
 

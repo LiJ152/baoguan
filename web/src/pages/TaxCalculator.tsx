@@ -161,7 +161,7 @@ export const TaxCalculator: React.FC = () => {
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-600 mb-1">结算币制 & 计征汇率</label>
-              <div className="flex gap-2">
+              <div className="flex gap-2 min-w-0">
                 <select
                   value={currency}
                   onChange={(e) => {
@@ -169,7 +169,7 @@ export const TaxCalculator: React.FC = () => {
                     setCurrency(c);
                     if (DEFAULT_CURRENCY_RATES[c]) setExchangeRate(DEFAULT_CURRENCY_RATES[c]);
                   }}
-                  className="w-24 border border-slate-300 rounded-lg px-2 py-2 bg-white"
+                  className="w-22 shrink-0 border border-slate-300 rounded-lg px-2 py-2 bg-white"
                 >
                   {Object.keys(DEFAULT_CURRENCY_RATES).map((c) => (
                     <option key={c} value={c}>
@@ -182,7 +182,7 @@ export const TaxCalculator: React.FC = () => {
                   step="0.001"
                   value={exchangeRate}
                   onChange={(e) => setExchangeRate(Number(e.target.value))}
-                  className="flex-1 border border-slate-300 rounded-lg px-3 py-2 font-mono"
+                  className="min-w-0 flex-1 border border-slate-300 rounded-lg px-3 py-2 font-mono"
                 />
               </div>
             </div>

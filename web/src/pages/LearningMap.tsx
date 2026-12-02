@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+﻿import React, { useEffect, useState } from 'react';
 import {
   Award,
   Star,
@@ -267,7 +267,7 @@ export const LearningMap: React.FC<LearningMapProps> = ({
                 <div className="px-5 pl-6 py-3 bg-slate-50 border-t border-slate-200/70 flex items-center justify-between text-xs">
                   <div className="flex items-center gap-3 text-slate-600">
                     <span className="inline-flex items-center gap-1">
-                      <Clock className="w-3.5 h-3.5 text-slate-500" /> {lesson.estimatedMinutes} 分钟
+                      <Clock className="w-3.5 h-3.5 text-slate-700" /> {lesson.estimatedMinutes} 分钟
                     </span>
                     {lesson.progress.attempts > 0 && (
                       <span className="text-slate-700 font-medium">
