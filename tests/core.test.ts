@@ -1,0 +1,136 @@
+import { describe, it, expect } from 'vitest';
+import ExcelJS from 'exceljs';
+import { runDeclarationAudit } from '../shared/rules/auditEngine.js';
+import { calculateDeclarationTaxes } from '../shared/tax/taxCalculator.js';
+import { INITIAL_DECLARATIONS } from '../server/db/seedData.js';
+import { exportDeclarationExcel } from '../server/services/exporter/excelExporter.js';
+import { Declaration } from '../shared/types/index.js';
+
+function clone<T>(v: T): T {
+  return JSON.parse(JSON.stringify(v)) as T;
+}
+
+describe('海关审单硬规则引擎 (auditEngine)', () => {
+  it('合规的出口演示单应通过全部红灯阻断规则', () => {
+    const expDec = clone(INITIAL_DECLARATIONS[1]);
+    const report = runDeclarationAudit(expDec);
+    expect(report.passed).toBe(true);
+    expect(report.errorCount).toBe(0);
+    // 锂电池模组应触发带电/危险品查验预警
+    expect(report.issues.some((i) => i.code.startsWith('RISK_BATTERY_DANGEROUS'))).toBe(true);
+  });
+
+  it('进口演示单应精准识别单单不一致、单价金额误差、FOB缺保费及木箱风险', () => {
+    const impDec = clone(INITIAL_DECLARATIONS[0]);
+    const report = runDeclarationAudit(impDec);
+    expect(report.passed).toBe(false);
+    expect(report.errorCount).toBeGreaterThanOrEqual(3);
+
+    const codes = report.issues.map((i) => i.code);
+    expect(codes).toContain('ITEM_AMT_MISMATCH_1'); // 20*315 != 6350
+    expect(codes).toContain('CC_INVOICE_AMOUNT_DIFF'); // 22750 vs 22700
+    expect(codes).toContain('CC_GW_PACKINGLIST'); // 685 vs 690
+    expect(codes).toContain('INCOTERM_IMP_FOB_NO_INS'); // FOB 漏填保费
+    expect(codes).toContain('HDR_WOOD_NO_IPPC'); // 天然木箱未注明 IPPC
+  });
+
+  it('毛重小于净重、非10位HS编码及规范申报超255字节应触发红灯', () => {
+    const dec: Declaration = clone(INITIAL_DECLARATIONS[1]);
+    dec.grossWeight = 100;
+    dec.netWeight = 150;
+    dec.items[0].hsCode = '85044030'; // 只有 8 位
+    dec.items[0].specModel = '规范申报要素测试|'.repeat(30); // 超 255 字节
+
+    const report = runDeclarationAudit(dec);
+    const codes = report.issues.map((i) => i.code);
+    expect(codes).toContain('WT_GROSS_LT_NET');
+    expect(codes).toContain('ITEM_HS_FORMAT_0');
+    expect(codes).toContain('ITEM_SPEC_TOO_LONG_0');
+  });
+});
+
+describe('完税价格与综合税费计算引擎 (taxCalculator)', () => {
+  it('准确计算进口 FOB + 运费 + 0.3% 自动估算保费的关税与增值税', () => {
+    const dec = clone(INITIAL_DECLARATIONS[0]);
+    dec.currency = 'USD';
+    dec.exchangeRate = 7.0;
+    dec.incoterm = 'FOB';
+    dec.freight = 1000;
+    dec.freightCurrency = 'USD';
+    dec.freightMark = '3';
+    dec.insurance = 0;
+    dec.items = [
+      {
+        ...dec.items[0],
+        qty: 10,
+        unitPrice: 1000,
+        totalPrice: 10000,
+        netWeight: 100,
+        mfnDutyRate: 10,
+        vatRate: 13,
+        consumptionTaxMode: 'none',
+        consumptionTaxRate: 0,
+      },
+    ];
+
+    const res = calculateDeclarationTaxes(dec, { autoEstimateInsurance: true });
+    // 货值 70000 + 运费 7000 = 77000；保费 77000 * 0.003 = 231；完税价 = 77231
+    expect(res.totalGoodsValueCny).toBe(70000);
+    expect(res.totalFreightCny).toBe(7000);
+    expect(res.totalInsuranceCny).toBe(231);
+    expect(res.totalDutiableValueCny).toBe(77231);
+    // 关税 77231 * 0.1 = 7723.1
+    expect(res.totalDuty).toBe(7723.1);
+    // 增值税 (77231 + 7723.1) * 0.13 = 11044.03
+    expect(res.totalVat).toBe(11044.03);
+    expect(res.totalTax).toBe(18767.13);
+  });
+
+  it('准确计算含从价消费税商品（如进口红酒 14% 关税 + 10% 消费税 + 13% 增值税）', () => {
+    const dec = clone(INITIAL_DECLARATIONS[0]);
+    dec.currency = 'CNY';
+    dec.exchangeRate = 1;
+    dec.incoterm = 'CIF';
+    dec.freight = 0;
+    dec.insurance = 0;
+    dec.items = [
+      {
+        ...dec.items[0],
+        qty: 100,
+        unitPrice: 100,
+        totalPrice: 10000,
+        mfnDutyRate: 14,
+        vatRate: 13,
+        consumptionTaxMode: 'ad_valorem',
+        consumptionTaxRate: 10,
+      },
+    ];
+
+    const res = calculateDeclarationTaxes(dec);
+    // 完税价 10000，关税 1400
+    // 组成计税价格 = (10000 + 1400) / (1 - 0.1) = 12666.6667，消费税 = 1266.67
+    // 增值税 = (10000 + 1400 + 1266.67) * 0.13 = 1646.67
+    expect(res.totalDuty).toBe(1400);
+    expect(res.totalConsumptionTax).toBe(1266.67);
+    expect(res.totalVat).toBe(1646.67);
+    expect(res.totalTax).toBe(4313.34);
+  });
+});
+
+describe('单一窗口 Excel 模板导出 (excelExporter)', () => {
+  it('生成包含表头、商品明细与审单报告 3 个工作表的合法 xlsx 文件', async () => {
+    const dec = clone(INITIAL_DECLARATIONS[0]);
+    const buf = await exportDeclarationExcel(dec);
+    expect(buf.byteLength).toBeGreaterThan(5000);
+
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(buf as unknown as ArrayBuffer);
+    const sheetNames = wb.worksheets.map((s) => s.name);
+    expect(sheetNames).toEqual([
+      '报关单表头',
+      '商品明细（单一窗口导入）',
+      '审单与税费核对报告',
+    ]);
+    expect(wb.getWorksheet('商品明细（单一窗口导入）')?.rowCount).toBe(3); // 标题行 + 2项商品
+  });
+});

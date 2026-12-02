@@ -1,0 +1,299 @@
+import {
+  AppSettings,
+  AuditIssue,
+  AuditReport,
+  Declaration,
+  DeclarationDirection,
+  HsLibraryEntry,
+  TaxCalculationResult,
+  UploadedAttachment,
+} from '@shared/types/index.js';
+import {
+  GradingReport,
+  LessonProgress,
+  MistakeRecord,
+  TrainingLesson,
+  TrainingOverview,
+} from '@shared/types/training.js';
+
+export interface DeclarationWithSummary extends Declaration {
+  auditSummary?: {
+    score: number;
+    errorCount: number;
+    warningCount: number;
+    passed: boolean;
+  };
+}
+
+export interface AiHsSuggestion {
+  hsCode: string;
+  name: string;
+  reason: string;
+  mfnDutyRate: number;
+  vatRate: number;
+  regulatoryConditions: string;
+  quarantineCategories: string;
+  legalUnit1: string;
+  declarationElements: string[];
+  riskWarning: string;
+}
+
+export interface ExtractResponse {
+  attachment: UploadedAttachment;
+  parsedPreview: string;
+  extraction: {
+    mode: 'live_ai' | 'demo_fallback';
+    notice?: string;
+    headerPatch: Partial<Declaration>;
+    items: Partial<Declaration['items'][number]>[];
+    crossCheck?: Declaration['crossCheck'];
+    rawSummary: string;
+  };
+}
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, init);
+  if (!res.ok) {
+    let msg = `请求失败 (${res.status})`;
+    try {
+      const data = (await res.json()) as { error?: string };
+      if (data.error) msg = data.error;
+    } catch {
+      // ignore
+    }
+    throw new Error(msg);
+  }
+  return (await res.json()) as T;
+}
+
+export const api = {
+  listDeclarations(params?: { direction?: string; status?: string; q?: string }) {
+    const sp = new URLSearchParams();
+    if (params?.direction) sp.set('direction', params.direction);
+    if (params?.status) sp.set('status', params.status);
+    if (params?.q) sp.set('q', params.q);
+    return request<DeclarationWithSummary[]>(`/api/declarations?${sp.toString()}`);
+  },
+
+  getDeclaration(id: string) {
+    return request<Declaration>(`/api/declarations/${id}`);
+  },
+
+  createDeclaration(data: Partial<Declaration>) {
+    return request<Declaration>('/api/declarations', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+  },
+
+  updateDeclaration(id: string, data: Declaration) {
+    return request<Declaration>(`/api/declarations/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+  },
+
+  deleteDeclaration(id: string) {
+    return request<{ ok: boolean }>(`/api/declarations/${id}`, { method: 'DELETE' });
+  },
+
+  duplicateDeclaration(id: string) {
+    return request<Declaration>(`/api/declarations/${id}/duplicate`, { method: 'POST' });
+  },
+
+  auditRules(declaration: Declaration) {
+    return request<AuditReport>('/api/audit/rules', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(declaration),
+    });
+  },
+
+  auditAi(declaration: Declaration) {
+    return request<{ mode: 'live_ai' | 'demo_fallback'; notice?: string; issues: AuditIssue[] }>('/api/audit/ai', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(declaration),
+    });
+  },
+
+  calculateTax(declaration: Declaration, allocationMethod: 'value' | 'weight', autoEstimateInsurance: boolean) {
+    return request<TaxCalculationResult>('/api/tax/calculate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ declaration, allocationMethod, autoEstimateInsurance }),
+    });
+  },
+
+  async extractDocument(file: File, direction: DeclarationDirection, docType: string): Promise<ExtractResponse> {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('direction', direction);
+    fd.append('docType', docType);
+    return request<ExtractResponse>('/api/documents/extract', {
+      method: 'POST',
+      body: fd,
+    });
+  },
+
+  async downloadExcel(declaration: Declaration) {
+    const res = await fetch('/api/declarations/export/excel', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(declaration),
+    });
+    if (!res.ok) throw new Error('导出 Excel 失败');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `报关单_${declaration.internalNo || 'export'}_单一窗口模板.xlsx`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+
+  searchHs(q?: string) {
+    const sp = new URLSearchParams();
+    if (q) sp.set('q', q);
+    return request<HsLibraryEntry[]>(`/api/hs?${sp.toString()}`);
+  },
+
+  saveHs(entry: Partial<HsLibraryEntry>) {
+    return request<HsLibraryEntry>('/api/hs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(entry),
+    });
+  },
+
+  markHsUsed(id: string) {
+    return request<{ ok: boolean }>(`/api/hs/${id}/use`, { method: 'POST' });
+  },
+
+  deleteHs(id: string) {
+    return request<{ ok: boolean }>(`/api/hs/${id}`, { method: 'DELETE' });
+  },
+
+  suggestHs(query: string, direction: DeclarationDirection) {
+    return request<{ mode: 'live_ai' | 'demo_fallback'; notice?: string; suggestions: AiHsSuggestion[] }>(
+      '/api/hs/suggest',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query, direction }),
+      }
+    );
+  },
+
+  getSettings() {
+    return request<AppSettings>('/api/settings');
+  },
+
+  saveSettings(settings: AppSettings) {
+    return request<AppSettings>('/api/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(settings),
+    });
+  },
+
+  testAi(ai: AppSettings['ai']) {
+    return request<{ ok: boolean; message: string; latencyMs: number }>('/api/settings/test-ai', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ai }),
+    });
+  },
+
+  // ==========================================
+  // 新手实训平台接口
+  // ==========================================
+  getTrainingOverview() {
+    return request<TrainingOverview>('/api/training/overview');
+  },
+
+  getTrainingLesson(id: string) {
+    return request<{ lesson: TrainingLesson; progress: LessonProgress; declaration: Declaration }>(
+      `/api/training/lessons/${id}`
+    );
+  },
+
+  saveLessonDraft(id: string, declaration: Declaration) {
+    return request<{ ok: boolean }>(`/api/training/lessons/${id}/save`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ declaration }),
+    });
+  },
+
+  resetLesson(id: string) {
+    return request<{ ok: boolean; declaration: Declaration }>(`/api/training/lessons/${id}/reset`, {
+      method: 'POST',
+    });
+  },
+
+  submitLesson(id: string, declaration: Declaration) {
+    return request<{ report: GradingReport; overview: TrainingOverview }>(
+      `/api/training/lessons/${id}/submit`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ declaration }),
+      }
+    );
+  },
+
+  createRandomDrill(faultCount = 3) {
+    return request<{ lesson: TrainingLesson; declaration: Declaration }>('/api/training/random-drill', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ faultCount }),
+    });
+  },
+
+  submitRandomDrill(id: string, declaration: Declaration) {
+    return request<{ report: GradingReport; overview: TrainingOverview }>(
+      `/api/training/random-drill/${id}/submit`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ declaration }),
+      }
+    );
+  },
+
+  listMistakes() {
+    return request<MistakeRecord[]>('/api/training/mistakes');
+  },
+
+  toggleMistakeMastered(id: string) {
+    return request<MistakeRecord>(`/api/training/mistakes/${id}/toggle-master`, {
+      method: 'POST',
+    });
+  },
+
+  askMentor(question: string, context?: { lessonTitle?: string; briefing?: string; currentSummary?: string }) {
+    return request<{ mode: 'live_ai' | 'local_mentor'; answer: string }>('/api/training/mentor/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question, context }),
+    });
+  },
+
+  reviewSubmission(payload: {
+    lessonTitle: string;
+    score: number;
+    failedTitles: string[];
+    auditErrorTitles: string[];
+  }) {
+    return request<{ mode: 'live_ai' | 'local_mentor'; comment: string }>('/api/training/mentor/review', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  },
+};

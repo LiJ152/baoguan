@@ -1,0 +1,100 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "Noto Sans SC", ui-monospace, monospace;
+}
+
+@layer base {
+  html {
+    font-size: 15px;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: #eef2f7;
+    color: #0f172a;
+    line-height: 1.55;
+  }
+
+  input,
+  select,
+  textarea {
+    color: #0f172a;
+    font-family: var(--font-sans);
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: #64748b;
+    opacity: 0.85;
+  }
+}
+
+/* 左侧仿真单据桌面微点阵纹理（拉开左右空间层次） */
+.doc-desk-bg {
+  background-color: #e4eaf2;
+  background-image: radial-gradient(rgba(15, 41, 74, 0.08) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+/* 精致卡片投影 */
+.card-elevated {
+  box-shadow: 0 2px 10px -2px rgba(15, 41, 74, 0.06), 0 1px 3px rgba(15, 41, 74, 0.04);
+}
+
+.card-elevated:hover {
+  box-shadow: 0 10px 24px -6px rgba(15, 41, 74, 0.12), 0 2px 6px rgba(15, 41, 74, 0.05);
+}
+
+/* 字段点击定位闪烁高亮动画 */
+@keyframes pulseRing {
+  0% {
+    box-shadow: 0 0 0 0 rgba(225, 29, 72, 0.55);
+    background-color: #fff1f2;
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(225, 29, 72, 0.15);
+    background-color: #ffe4e6;
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(225, 29, 72, 0);
+  }
+}
+
+.field-highlight {
+  animation: pulseRing 1.4s ease-out 2;
+  border-color: #e11d48 !important;
+}
+
+/* 报关草单专业打印样式（A4 横向） */
+@media print {
+  @page {
+    size: A4 landscape;
+    margin: 8mm;
+  }
+  body * {
+    visibility: hidden !important;
+  }
+  #customs-draft-printable,
+  #customs-draft-printable * {
+    visibility: visible !important;
+  }
+  #customs-draft-printable {
+    position: fixed !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+    background: #ffffff !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+}

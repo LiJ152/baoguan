@@ -1,0 +1,1626 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Save,
+  FileSpreadsheet,
+  Printer,
+  Sparkles,
+  Upload,
+  Plus,
+  Trash2,
+  AlertCircle,
+  AlertTriangle,
+  Info,
+  CheckCircle2,
+  SlidersHorizontal,
+  BookOpen,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Loader2,
+  RefreshCw,
+  FileCheck2,
+  X,
+} from 'lucide-react';
+import {
+  AppSettings,
+  AuditIssue,
+  Declaration,
+  DeclarationItem,
+  DeclarationStatus,
+  HsLibraryEntry,
+  INCOTERMS,
+  PACKAGE_TYPES,
+  TRADE_MODES,
+  TRANSPORT_MODES,
+} from '@shared/types/index.js';
+import { runDeclarationAudit } from '@shared/rules/auditEngine.js';
+import { calculateDeclarationTaxes } from '@shared/tax/taxCalculator.js';
+import { api, ExtractResponse } from '../api';
+import { SpecElementModal } from '../components/SpecElementModal';
+import { DraftPreviewModal } from '../components/DraftPreviewModal';
+
+interface WorkspaceProps {
+  declarationId: string;
+  settings: AppSettings | null;
+  hsLibrary: HsLibraryEntry[];
+  onBack: () => void;
+  onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
+}
+
+export const Workspace: React.FC<WorkspaceProps> = ({
+  declarationId,
+  settings,
+  hsLibrary,
+  onBack,
+  onNotify,
+}) => {
+  const [dec, setDec] = useState<Declaration | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [showLeftPanel, setShowLeftPanel] = useState(true);
+
+  // 单据上传与提取状态
+  const [docType, setDocType] = useState<'invoice' | 'packing_list' | 'bill_of_lading' | 'contract'>('invoice');
+  const [extracting, setExtracting] = useState(false);
+  const [lastExtract, setLastExtract] = useState<ExtractResponse | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // AI 深度复核
+  const [aiAuditLoading, setAiAuditLoading] = useState(false);
+  const [aiIssues, setAiIssues] = useState<AuditIssue[]>([]);
+
+  // 税费分摊方式
+  const [allocMethod, setAllocMethod] = useState<'value' | 'weight'>('value');
+  const [autoIns, setAutoIns] = useState(true);
+
+  // 高亮定位字段
+  const [highlightField, setHighlightField] = useState<string | null>(null);
+
+  // 弹窗状态：规范申报要素 & 草单预览 & HS 速选
+  const [specModalIndex, setSpecModalIndex] = useState<number | null>(null);
+  const [showDraftModal, setShowDraftModal] = useState(false);
+  const [hsPickerIndex, setHsPickerIndex] = useState<number | null>(null);
+  const [hsPickerQuery, setHsPickerQuery] = useState('');
+
+  useEffect(() => {
+    setLoading(true);
+    setAiIssues([]);
+    setLastExtract(null);
+    void api
+      .getDeclaration(declarationId)
+      .then(setDec)
+      .catch((err) => onNotify(err instanceof Error ? err.message : '加载报关单失败', 'error'))
+      .finally(() => setLoading(false));
+  }, [declarationId]);
+
+  const ruleAudit = useMemo(() => {
+    if (!dec) return null;
+    return runDeclarationAudit(dec);
+  }, [dec]);
+
+  const combinedIssues = useMemo(() => {
+    if (!ruleAudit) return [];
+    return [...ruleAudit.issues, ...aiIssues];
+  }, [ruleAudit, aiIssues]);
+
+  const taxResult = useMemo(() => {
+    if (!dec) return null;
+    return calculateDeclarationTaxes(dec, {
+      allocationMethod: allocMethod,
+      autoEstimateInsurance: autoIns,
+      customRates: settings?.defaultCurrencyRates,
+    });
+  }, [dec, allocMethod, autoIns, settings]);
+
+  if (loading || !dec || !ruleAudit || !taxResult) {
+    return <div className="p-12 text-center text-sm text-slate-600">正在加载制单与审单工作台...</div>;
+  }
+
+  const updateHeader = <K extends keyof Declaration>(key: K, value: Declaration[K]) => {
+    setDec((prev) => (prev ? { ...prev, [key]: value } : prev));
+  };
+
+  const updateItem = (idx: number, patch: Partial<DeclarationItem>) => {
+    setDec((prev) => {
+      if (!prev) return prev;
+      const nextItems = prev.items.map((it, i) => (i === idx ? { ...it, ...patch } : it));
+      return { ...prev, items: nextItems };
+    });
+  };
+
+  const addItem = () => {
+    setDec((prev) => {
+      if (!prev) return prev;
+      const newItem: DeclarationItem = {
+        id: `item-${Date.now()}`,
+        itemNo: prev.items.length + 1,
+        hsCode: '',
+        name: '',
+        specModel: '',
+        qty: 1,
+        unit: '件',
+        legalQty1: 1,
+        legalUnit1: '千克',
+        unitPrice: 0,
+        totalPrice: 0,
+        currency: prev.currency,
+        netWeight: 0,
+        originCountry: prev.direction === 'import' ? prev.originOrDestCountry || '' : '中国',
+        destinationCountry: prev.direction === 'import' ? '中国' : prev.originOrDestCountry || '',
+        dutyMode: '照章征税',
+        mfnDutyRate: 0,
+        vatRate: 13,
+        consumptionTaxMode: 'none',
+        consumptionTaxRate: 0,
+      };
+      return { ...prev, items: [...prev.items, newItem] };
+    });
+  };
+
+  const removeItem = (idx: number) => {
+    setDec((prev) => {
+      if (!prev) return prev;
+      const next = prev.items.filter((_, i) => i !== idx).map((it, i) => ({ ...it, itemNo: i + 1 }));
+      return { ...prev, items: next };
+    });
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      const saved = await api.updateDeclaration(dec.id, dec);
+      setDec(saved);
+      onNotify('报关单已保存到本机数据库', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '保存失败', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleExportExcel = async () => {
+    try {
+      await api.downloadExcel(dec);
+      onNotify('已生成并下载单一窗口导入 Excel 模板', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '导出 Excel 失败', 'error');
+    }
+  };
+
+  const handleAiDeepAudit = async () => {
+    setAiAuditLoading(true);
+    try {
+      const res = await api.auditAi(dec);
+      setAiIssues(res.issues);
+      if (res.notice) {
+        onNotify(res.notice, 'info');
+      } else if (res.issues.length === 0) {
+        onNotify('AI 深度语义复核完成，未发现额外隐性归类或合规风险', 'success');
+      } else {
+        onNotify(`AI 深度复核新增 ${res.issues.length} 条语义与查验风险建议`, 'info');
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'AI 复核失败', 'error');
+    } finally {
+      setAiAuditLoading(false);
+    }
+  };
+
+  const handleFileUpload = async (file: File) => {
+    setExtracting(true);
+    try {
+      const res = await api.extractDocument(file, dec.direction, docType);
+      setLastExtract(res);
+      setDec((prev) =>
+        prev
+          ? {
+              ...prev,
+              attachments: [res.attachment, ...(prev.attachments || [])],
+            }
+          : prev
+      );
+      if (res.extraction.notice) {
+        onNotify(res.extraction.notice, 'info');
+      } else {
+        onNotify(res.extraction.rawSummary || '单据智能提取完成，请核对后点击一键回填', 'success');
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '单据上传解析失败', 'error');
+    } finally {
+      setExtracting(false);
+    }
+  };
+
+  const applyExtraction = (mode: 'all' | 'crosscheck_only') => {
+    if (!lastExtract) return;
+    const { headerPatch, items, crossCheck } = lastExtract.extraction;
+    setDec((prev) => {
+      if (!prev) return prev;
+      const mergedCrossCheck = {
+        ...(prev.crossCheck || {}),
+        ...(crossCheck || {}),
+      };
+
+      if (mode === 'crosscheck_only') {
+        return { ...prev, crossCheck: mergedCrossCheck };
+      }
+
+      // 合并非空表头字段
+      const nextHeader: Partial<Declaration> = {};
+      for (const [k, v] of Object.entries(headerPatch)) {
+        if (v !== '' && v !== null && v !== undefined && v !== 0) {
+          (nextHeader as Record<string, unknown>)[k] = v;
+        }
+      }
+
+      const mappedItems: DeclarationItem[] =
+        items && items.length > 0
+          ? items.map((it, idx) => ({
+              id: `item-ai-${Date.now()}-${idx}`,
+              itemNo: idx + 1,
+              hsCode: it.hsCode || '',
+              name: it.name || '待确认品名',
+              enName: it.enName || '',
+              specModel: it.specModel || '',
+              qty: Number(it.qty) || 1,
+              unit: it.unit || '件',
+              legalQty1: Number(it.legalQty1 || it.qty) || 1,
+              legalUnit1: it.legalUnit1 || '千克',
+              unitPrice: Number(it.unitPrice) || 0,
+              totalPrice: Number(it.totalPrice) || 0,
+              currency: it.currency || (nextHeader.currency as string) || prev.currency,
+              netWeight: Number(it.netWeight) || 0,
+              originCountry: it.originCountry || (prev.direction === 'import' ? prev.originOrDestCountry : '中国'),
+              destinationCountry: it.destinationCountry || (prev.direction === 'import' ? '中国' : prev.originOrDestCountry),
+              dutyMode: '照章征税',
+              mfnDutyRate: Number(it.mfnDutyRate) || 0,
+              vatRate: Number(it.vatRate ?? 13),
+              aiConfidence: it.aiConfidence,
+            }))
+          : prev.items;
+
+      return {
+        ...prev,
+        ...nextHeader,
+        items: mappedItems,
+        crossCheck: mergedCrossCheck,
+      };
+    });
+    onNotify(
+      mode === 'all' ? '已将提取结果回填到报关单并触发实时审单' : '已同步至三单一致性核对表',
+      'success'
+    );
+  };
+
+  const locateField = (fieldPath?: string) => {
+    if (!fieldPath) return;
+    setHighlightField(fieldPath);
+    const el = document.querySelector(`[data-field="${fieldPath}"]`) as HTMLElement | null;
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.focus?.();
+    }
+    window.setTimeout(() => {
+      setHighlightField((curr) => (curr === fieldPath ? null : curr));
+    }, 2800);
+  };
+
+  const applyHsToRow = (idx: number, entry: HsLibraryEntry) => {
+    updateItem(idx, {
+      hsCode: entry.hsCode,
+      name: entry.name,
+      enName: entry.enName || dec.items[idx]?.enName,
+      legalUnit1: entry.legalUnit1,
+      legalUnit2: entry.legalUnit2,
+      mfnDutyRate: entry.mfnDutyRate,
+      vatRate: entry.vatRate,
+      consumptionTaxRate: entry.consumptionTaxRate,
+      consumptionTaxMode: entry.consumptionTaxRate > 0 ? 'ad_valorem' : 'none',
+      regulatoryConditions: entry.regulatoryConditions,
+      quarantineCategories: entry.quarantineCategories,
+    });
+    void api.markHsUsed(entry.id);
+    setHsPickerIndex(null);
+    setHsPickerQuery('');
+    onNotify(`已套用 ${entry.hsCode}（${entry.name}）的税率与监管条件`, 'success');
+  };
+
+  const fieldCls = (path: string, base = '') =>
+    `${base} ${highlightField === path ? 'field-highlight ring-2 ring-red-400' : ''}`;
+
+  const matchedSpecTemplate =
+    specModalIndex !== null
+      ? hsLibrary.find((h) => h.hsCode === dec.items[specModalIndex]?.hsCode)?.declarationElements
+      : undefined;
+
+  const filteredHsPicker = hsLibrary.filter((h) => {
+    if (!hsPickerQuery.trim()) return true;
+    const kw = hsPickerQuery.trim().toLowerCase();
+    return `${h.hsCode} ${h.name} ${h.enName || ''} ${h.keywords}`.toLowerCase().includes(kw);
+  });
+
+  const domesticProfiles = settings?.companyProfiles.filter((c) => c.role === 'domestic') || [];
+  const overseasProfiles = settings?.companyProfiles.filter((c) => c.role === 'overseas') || [];
+
+  return (
+    <div className="flex flex-col h-[calc(100vh-56px)]">
+      {/* 顶部工作台操作条 */}
+      <div className="bg-white border-b border-slate-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-2.5">
+          <button
+            onClick={onBack}
+            className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900 px-2 py-1.5 rounded-lg hover:bg-slate-100"
+          >
+            <ArrowLeft className="w-4 h-4" /> 返回台账
+          </button>
+          <span className="h-4 w-px bg-slate-200" />
+          <button
+            onClick={() => setShowLeftPanel((v) => !v)}
+            className="inline-flex items-center gap-1 text-xs text-slate-600 hover:bg-slate-100 px-2 py-1.5 rounded-lg"
+            title="折叠/展开原始单据与三单核对栏"
+          >
+            {showLeftPanel ? <PanelLeftClose className="w-4 h-4" /> : <PanelLeftOpen className="w-4 h-4" />}
+            单据与三单核对
+          </button>
+
+          {/* 进/出口切换 */}
+          <div className="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-100 text-xs">
+            <button
+              onClick={() => updateHeader('direction', 'import')}
+              className={`px-2.5 py-1 rounded-md font-medium ${
+                dec.direction === 'import' ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              进口单
+            </button>
+            <button
+              onClick={() => updateHeader('direction', 'export')}
+              className={`px-2.5 py-1 rounded-md font-medium ${
+                dec.direction === 'export' ? 'bg-teal-600 text-white shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              出口单
+            </button>
+          </div>
+
+          <input
+            value={dec.internalNo}
+            onChange={(e) => updateHeader('internalNo', e.target.value)}
+            className="font-mono font-bold text-sm text-slate-900 border border-transparent hover:border-slate-300 focus:border-blue-500 rounded px-2 py-1 w-36 focus:outline-none"
+          />
+
+          <select
+            value={dec.status}
+            onChange={(e) => updateHeader('status', e.target.value as DeclarationStatus)}
+            className="text-xs border border-slate-200 rounded-lg px-2 py-1.5 bg-slate-50 font-medium"
+          >
+            <option value="draft">草稿制单</option>
+            <option value="auditing">审单核对中</option>
+            <option value="ready">可申报</option>
+            <option value="submitted">已发单一窗口</option>
+            <option value="cleared">已放行归档</option>
+          </select>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => void handleAiDeepAudit()}
+            disabled={aiAuditLoading}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg"
+          >
+            {aiAuditLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+            AI 深度复核
+          </button>
+          <button
+            onClick={() => setShowDraftModal(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg"
+          >
+            <Printer className="w-3.5 h-3.5" /> 预览/打印草单
+          </button>
+          <button
+            onClick={() => void handleExportExcel()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" /> 导出单一窗口表
+          </button>
+          <button
+            onClick={() => void handleSave()}
+            disabled={saving}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-xs"
+          >
+            <Save className="w-3.5 h-3.5" /> {saving ? '保存中...' : '保存'}
+          </button>
+        </div>
+      </div>
+
+      {/* 三栏主体区域 */}
+      <div className="flex-1 flex overflow-hidden">
+        {/* 左栏：原始单据 AI 提取 + 三单交叉核对表 */}
+        {showLeftPanel && (
+          <aside className="w-72 shrink-0 bg-white border-r border-slate-200 flex flex-col overflow-y-auto p-3.5 space-y-4">
+            {/* 上传与 AI 提取 */}
+            <div className="space-y-2.5">
+              <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                <Upload className="w-4 h-4 text-blue-600" /> 原始单据上传 & AI 提取
+              </div>
+              <div className="flex gap-1.5">
+                <select
+                  value={docType}
+                  onChange={(e) => setDocType(e.target.value as typeof docType)}
+                  className="flex-1 text-xs border border-slate-300 rounded-lg px-2 py-1.5 bg-white"
+                >
+                  <option value="invoice">商业发票 (Invoice)</option>
+                  <option value="packing_list">装箱单 (Packing List)</option>
+                  <option value="bill_of_lading">提运单 (B/L / AWB)</option>
+                  <option value="contract">外贸合同 (Contract)</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={extracting}
+                  className="px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg inline-flex items-center gap-1 shrink-0"
+                >
+                  {extracting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                  选文件
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.csv,.txt"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void handleFileUpload(f);
+                    e.target.value = '';
+                  }}
+                />
+              </div>
+              <p className="text-xs text-slate-600">
+                支持 PDF、图片截图、Excel 表格；上传后自动提取表头、商品明细与三单核对数据
+              </p>
+
+              {lastExtract && (
+                <div className="p-3 rounded-lg bg-blue-50/70 border border-blue-200 space-y-2 text-xs">
+                  <div className="font-semibold text-blue-900 flex items-center justify-between">
+                    <span>提取结果已就绪</span>
+                    <span className="text-xs px-1.5 py-0.5 rounded bg-white text-blue-700 border border-blue-200">
+                      {lastExtract.extraction.mode === 'live_ai' ? 'AI 实测识别' : '演示模式'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-700">{lastExtract.extraction.rawSummary}</p>
+                  {lastExtract.attachment.mimeType.startsWith('image/') && (
+                    <img
+                      src={lastExtract.attachment.url}
+                      alt={lastExtract.attachment.fileName}
+                      className="w-full max-h-36 object-contain rounded border border-slate-200 bg-white"
+                    />
+                  )}
+                  <div className="flex gap-1.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => applyExtraction('all')}
+                      className="flex-1 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md"
+                    >
+                      一键回填报关单
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyExtraction('crosscheck_only')}
+                      className="py-1.5 px-2 text-xs font-medium text-blue-700 bg-white hover:bg-blue-100 border border-blue-200 rounded-md"
+                    >
+                      仅填核对表
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {dec.attachments.length > 0 && (
+                <div className="space-y-1">
+                  <div className="text-xs font-medium text-slate-600">已归档附件 ({dec.attachments.length})</div>
+                  {dec.attachments.map((att) => (
+                    <a
+                      key={att.id}
+                      href={att.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="block text-xs text-blue-700 hover:underline truncate bg-slate-50 px-2 py-1 rounded border border-slate-100"
+                    >
+                      📎 {att.fileName}
+                    </a>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <hr className="border-slate-200" />
+
+            {/* 三单一致性交叉核对区 */}
+            <div className="space-y-2.5">
+              <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                <FileCheck2 className="w-4 h-4 text-emerald-600" /> 三单交叉核对基准值
+              </div>
+              <p className="text-xs text-slate-600">
+                填入发票/箱单/提单原件上的关键数，右侧审单中心会自动与报关单比对标红差异
+              </p>
+
+              {/* 发票 */}
+              <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 space-y-2 text-xs">
+                <div className="font-semibold text-slate-700">1. 商业发票 (Invoice)</div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <div>
+                    <label className="text-xs text-slate-600">发票总额</label>
+                    <input
+                      type="number"
+                      value={dec.crossCheck?.invoice?.totalAmount ?? ''}
+                      onChange={(e) =>
+                        updateHeader('crossCheck', {
+                          ...dec.crossCheck,
+                          invoice: {
+                            ...dec.crossCheck?.invoice,
+                            totalAmount: e.target.value ? Number(e.target.value) : undefined,
+                          },
+                        })
+                      }
+                      className="w-full border border-slate-300 rounded px-2 py-1 font-mono bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs text-slate-600">发票币制</label>
+                    <input
+                      value={dec.crossCheck?.invoice?.currency ?? ''}
+                      placeholder="如 USD/EUR"
+                      onChange={(e) =>
+                        updateHeader('crossCheck', {
+                          ...dec.crossCheck,
+                          invoice: { ...dec.crossCheck?.invoice, currency: e.target.value.toUpperCase() },
+                        })
+                      }
+                      className="w-full border border-slate-300 rounded px-2 py-1 font-mono bg-white"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* 装箱单 */}
+              <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 space-y-2 text-xs">
+                <div className="font-semibold text-slate-700">2. 装箱单 (Packing List)</div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  <div>
+                    <label className="text-xs text-slate-600">件数</label>
+                    <input
+                      type="number"
+                      value={dec.crossCheck?.packingList?.packages ?? ''}
+                      onChange={(e) =>
+                        updateHeader('crossCheck', {
+                          ...dec.crossCheck,
+                          packingList: {
+                            ...dec.crossCheck?.packingList,
+                            packages: e.target.value ? Number(e.target.value) : undefined,
+                          },
+                        })
+                      }
+                      className="w-full border border-slate-300 rounded px-1.5 py-1 font-mono bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs text-slate-600">毛重 KG</label>
+                    <input
+                      type="number"
+                      value={dec.crossCheck?.packingList?.grossWeight ?? ''}
+                      onChange={(e) =>
+                        updateHeader('crossCheck', {
+                          ...dec.crossCheck,
+                          packingList: {
+                            ...dec.crossCheck?.packingList,
+                            grossWeight: e.target.value ? Number(e.target.value) : undefined,
+                          },
+                        })
+                      }
+                      className="w-full border border-slate-300 rounded px-1.5 py-1 font-mono bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs text-slate-600">净重 KG</label>
+                    <input
+                      type="number"
+                      value={dec.crossCheck?.packingList?.netWeight ?? ''}
+                      onChange={(e) =>
+                        updateHeader('crossCheck', {
+                          ...dec.crossCheck,
+                          packingList: {
+                            ...dec.crossCheck?.packingList,
+                            netWeight: e.target.value ? Number(e.target.value) : undefined,
+                          },
+                        })
+                      }
+                      className="w-full border border-slate-300 rounded px-1.5 py-1 font-mono bg-white"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* 提运单 */}
+              <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 space-y-2 text-xs">
+                <div className="font-semibold text-slate-700">3. 提运单 (B/L / AWB)</div>
+                <div>
+                  <label className="text-xs text-slate-600">提运单号</label>
+                  <input
+                    value={dec.crossCheck?.billOfLading?.blNo ?? ''}
+                    onChange={(e) =>
+                      updateHeader('crossCheck', {
+                        ...dec.crossCheck,
+                        billOfLading: { ...dec.crossCheck?.billOfLading, blNo: e.target.value },
+                      })
+                    }
+                    className="w-full border border-slate-300 rounded px-2 py-1 font-mono bg-white"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <div>
+                    <label className="text-xs text-slate-600">提单件数</label>
+                    <input
+                      type="number"
+                      value={dec.crossCheck?.billOfLading?.packages ?? ''}
+                      onChange={(e) =>
+                        updateHeader('crossCheck', {
+                          ...dec.crossCheck,
+                          billOfLading: {
+                            ...dec.crossCheck?.billOfLading,
+                            packages: e.target.value ? Number(e.target.value) : undefined,
+                          },
+                        })
+                      }
+                      className="w-full border border-slate-300 rounded px-2 py-1 font-mono bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs text-slate-600">提单毛重 KG</label>
+                    <input
+                      type="number"
+                      value={dec.crossCheck?.billOfLading?.grossWeight ?? ''}
+                      onChange={(e) =>
+                        updateHeader('crossCheck', {
+                          ...dec.crossCheck,
+                          billOfLading: {
+                            ...dec.crossCheck?.billOfLading,
+                            grossWeight: e.target.value ? Number(e.target.value) : undefined,
+                          },
+                        })
+                      }
+                      className="w-full border border-slate-300 rounded px-2 py-1 font-mono bg-white"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </aside>
+        )}
+
+        {/* 中栏：报关单表头 + 商品明细 + 实时税费速览 */}
+        <main className="flex-1 overflow-y-auto p-4 space-y-4 bg-slate-50">
+          {/* 一、报关单表头区 */}
+          <section className="bg-white rounded-xl border border-slate-200 p-4 space-y-3.5">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+              <h2 className="text-sm font-bold text-slate-900">
+                一、报关单表头信息（{dec.direction === 'import' ? '进口' : '出口'}）
+              </h2>
+              <div className="flex items-center gap-2 text-xs">
+                {domesticProfiles.length > 0 && (
+                  <select
+                    defaultValue=""
+                    onChange={(e) => {
+                      const found = domesticProfiles.find((c) => c.id === e.target.value);
+                      if (found) {
+                        setDec((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                domesticConsignee: found.name,
+                                domesticCreditCode: found.creditCode,
+                                consumptionUnit: found.name,
+                              }
+                            : prev
+                        );
+                      }
+                    }}
+                    className="border border-slate-200 rounded-md px-2 py-1 bg-slate-50 text-slate-600"
+                  >
+                    <option value="">快捷带入境内企业...</option>
+                    {domesticProfiles.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {overseasProfiles.length > 0 && (
+                  <select
+                    defaultValue=""
+                    onChange={(e) => {
+                      const found = overseasProfiles.find((c) => c.id === e.target.value);
+                      if (found) updateHeader('overseasConsignor', found.name);
+                    }}
+                    className="border border-slate-200 rounded-md px-2 py-1 bg-slate-50 text-slate-600"
+                  >
+                    <option value="">快捷带入境外企业...</option>
+                    {overseasProfiles.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+              <div className="md:col-span-2">
+                <label className="block text-slate-600 mb-1">境内收发货人 *</label>
+                <input
+                  data-field="header.domesticConsignee"
+                  value={dec.domesticConsignee}
+                  onChange={(e) => updateHeader('domesticConsignee', e.target.value)}
+                  className={fieldCls(
+                    'header.domesticConsignee',
+                    'w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm'
+                  )}
+                />
+              </div>
+              <div>
+                <label className="block text-slate-600 mb-1">18 位统一社会信用代码</label>
+                <input
+                  data-field="header.domesticCreditCode"
+                  value={dec.domesticCreditCode}
+                  onChange={(e) => updateHeader('domesticCreditCode', e.target.value)}
+                  className={fieldCls(
+                    'header.domesticCreditCode',
+                    'w-full border border-slate-300 rounded-lg px-2.5 py-1.5 font-mono text-xs'
+                  )}
+                />
+              </div>
+              <div>
+                <label className="block text-slate-600 mb-1">监管方式（贸易方式）</label>
+                <select
+                  value={dec.tradeMode}
+                  onChange={(e) => updateHeader('tradeMode', e.target.value)}
+                  className="w-full border border-slate-300 rounded-lg px-2 py-1.5 bg-white"
+                >
+                  {TRADE_MODES.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="md:col-span-2">
+                <label className="block text-slate-600 mb-1">境外收发货人 *</label>
+                <input
+                  data-field="header.overseasConsignor"
+                  value={dec.overseasConsignor}
+                  onChange={(e) => updateHeader('overseasConsignor', e.target.value)}
+                  className={fieldCls(
+                    'header.overseasConsignor',
+                    'w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm'
+                  )}
+                />
+              </div>
+              <div>
+                <label className="block text-slate-600 mb-1">提运单号 (B/L / AWB) *</label>
+                <input
+                  data-field="header.blNo"
+                  value={dec.blNo}
+                  onChange={(e) => updateHeader('blNo', e.target.value)}
+                  className={fieldCls(
+                    'header.blNo',
+                    'w-full border border-slate-300 rounded-lg px-2.5 py-1.5 font-mono font-semibold'
+                  )}
+                />
+              </div>
+              <div>
+                <label className="block text-slate-600 mb-1">合同协议号</label>
+                <input
+                  value={dec.contractNo}
+                  onChange={(e) => updateHeader('contractNo', e.target.value)}
+                  className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block text-slate-600 mb-1">运输方式</label>
+                <select
+                  value={dec.transportMode}
+                  onChange={(e) => updateHeader('transportMode', e.target.value)}
+                  className="w-full border border-slate-300 rounded-lg px-2 py-1.5 bg-white"
+                >
+                  {TRANSPORT_MODES.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-slate-600 mb-1">运输工具名称及航次</label>
+                <input
+                  value={dec.vesselName}
+                  onChange={(e) => updateHeader('vesselName', e.target.value)}
+                  className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-600 mb-1">
+                  {dec.direction === 'import' ? '启运国（地区）*' : '运抵国（地区）*'}
+                </label>
+                <input
+                  data-field="header.originOrDestCountry"
+                  value={dec.originOrDestCountry}
+                  onChange={(e) => updateHeader('originOrDestCountry', e.target.value)}
+                  className={fieldCls(
+                    'header.originOrDestCountry',
+                    'w-full border border-slate-300 rounded-lg px-2.5 py-1.5'
+                  )}
+                />
+              </div>
+              <div>
+                <label className="block text-slate-600 mb-1">
+                  {dec.direction === 'import' ? '装货港/经停港' : '指运港'}
+                </label>
+                <input
+                  value={dec.portOfLoadingOrDest}
+                  onChange={(e) => updateHeader('portOfLoadingOrDest', e.target.value)}
+                  className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5"
+                />
+              </div>
+
+              {/* 成交、币制、件数、包装、毛净重 */}
+              <div>
+                <label className="block text-slate-600 mb-1">成交方式 *</label>
+                <select
+                  value={dec.incoterm}
+                  onChange={(e) => updateHeader('incoterm', e.target.value as Declaration['incoterm'])}
+                  className="w-full border border-slate-300 rounded-lg px-2 py-1.5 bg-white font-semibold"
+                >
+                  {INCOTERMS.map((t) => (
+                    <option key={t.value} value={t.value}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-slate-600 mb-1">币制 & 计征汇率</label>
+                <div className="flex gap-1.5 min-w-0">
+                  <select
+                    data-field="header.currency"
+                    value={dec.currency}
+                    onChange={(e) => {
+                      const curr = e.target.value;
+                      const rate = settings?.defaultCurrencyRates[curr];
+                      setDec((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              currency: curr,
+                              exchangeRate: rate || prev.exchangeRate,
+                              freightCurrency: curr,
+                              insuranceCurrency: curr,
+                            }
+                          : prev
+                      );
+                    }}
+                    className={fieldCls(
+                      'header.currency',
+                      'w-[66px] shrink-0 border border-slate-300 rounded-lg px-1 py-1.5 bg-white font-mono font-semibold'
+                    )}
+                  >
+                    {['USD', 'EUR', 'JPY', 'HKD', 'GBP', 'AUD', 'CNY'].map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    step="0.001"
+                    value={dec.exchangeRate}
+                    onChange={(e) => updateHeader('exchangeRate', Number(e.target.value))}
+                    className="min-w-0 flex-1 border border-slate-300 rounded-lg px-2 py-1.5 font-mono"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-slate-600 mb-1">件数 * / 包装种类 *</label>
+                <div className="flex gap-1.5 min-w-0">
+                  <input
+                    data-field="header.packages"
+                    type="number"
+                    value={dec.packages}
+                    onChange={(e) => updateHeader('packages', Number(e.target.value))}
+                    className={fieldCls(
+                      'header.packages',
+                      'w-16 shrink-0 border border-slate-300 rounded-lg px-2 py-1.5 font-mono font-semibold'
+                    )}
+                  />
+                  <select
+                    data-field="header.packageType"
+                    value={dec.packageType}
+                    onChange={(e) => updateHeader('packageType', e.target.value)}
+                    className={fieldCls(
+                      'header.packageType',
+                      'min-w-0 flex-1 border border-slate-300 rounded-lg px-1.5 py-1.5 bg-white'
+                    )}
+                  >
+                    {PACKAGE_TYPES.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="flex items-center justify-between gap-1 text-slate-600 mb-1 whitespace-nowrap">
+                  <span>毛重 / 净重 (KG) *</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const sumNet = Number(
+                        dec.items.reduce((s, it) => s + (Number(it.netWeight) || 0), 0).toFixed(2)
+                      );
+                      updateHeader('netWeight', sumNet);
+                      onNotify(`已将表头净重同步为明细净重之和：${sumNet} KG`, 'info');
+                    }}
+                    className="text-xs text-blue-600 hover:underline inline-flex items-center gap-0.5 shrink-0"
+                  >
+                    <RefreshCw className="w-2.5 h-2.5" /> 同步净重
+                  </button>
+                </label>
+                <div className="flex gap-1.5 min-w-0">
+                  <input
+                    data-field="header.grossWeight"
+                    type="number"
+                    step="0.01"
+                    placeholder="毛重"
+                    value={dec.grossWeight}
+                    onChange={(e) => updateHeader('grossWeight', Number(e.target.value))}
+                    className={fieldCls(
+                      'header.grossWeight',
+                      'min-w-0 w-1/2 border border-slate-300 rounded-lg px-2 py-1.5 font-mono font-semibold'
+                    )}
+                  />
+                  <input
+                    data-field="header.netWeight"
+                    type="number"
+                    step="0.01"
+                    placeholder="净重"
+                    value={dec.netWeight}
+                    onChange={(e) => updateHeader('netWeight', Number(e.target.value))}
+                    className={fieldCls(
+                      'header.netWeight',
+                      'min-w-0 w-1/2 border border-slate-300 rounded-lg px-2 py-1.5 font-mono font-semibold'
+                    )}
+                  />
+                </div>
+              </div>
+
+              {/* 运费 / 保费 / 杂费 / 备注 */}
+              <div>
+                <label className="block text-slate-600 mb-1">运费（{dec.freightCurrency}）</label>
+                <div className="flex gap-1 min-w-0">
+                  <select
+                    value={dec.freightMark}
+                    onChange={(e) => updateHeader('freightMark', e.target.value as Declaration['freightMark'])}
+                    className="w-[62px] shrink-0 border border-slate-300 rounded-lg px-1 py-1.5 bg-white text-xs"
+                  >
+                    <option value="3">总价</option>
+                    <option value="1">率%</option>
+                    <option value="2">单价</option>
+                  </select>
+                  <input
+                    data-field="header.freight"
+                    type="number"
+                    step="0.01"
+                    value={dec.freight}
+                    onChange={(e) => updateHeader('freight', Number(e.target.value))}
+                    className={fieldCls(
+                      'header.freight',
+                      'min-w-0 flex-1 border border-slate-300 rounded-lg px-2 py-1.5 font-mono'
+                    )}
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-slate-600 mb-1">保费（{dec.insuranceMark === '1' ? '%' : dec.insuranceCurrency}）</label>
+                <div className="flex gap-1 min-w-0">
+                  <select
+                    value={dec.insuranceMark}
+                    onChange={(e) => updateHeader('insuranceMark', e.target.value as Declaration['insuranceMark'])}
+                    className="w-[62px] shrink-0 border border-slate-300 rounded-lg px-1 py-1.5 bg-white text-xs"
+                  >
+                    <option value="1">率%</option>
+                    <option value="3">总价</option>
+                    <option value="2">单价</option>
+                  </select>
+                  <input
+                    data-field="header.insurance"
+                    type="number"
+                    step="0.01"
+                    value={dec.insurance}
+                    onChange={(e) => updateHeader('insurance', Number(e.target.value))}
+                    className={fieldCls(
+                      'header.insurance',
+                      'min-w-0 flex-1 border border-slate-300 rounded-lg px-2 py-1.5 font-mono'
+                    )}
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-slate-600 mb-1">集装箱号</label>
+                <input
+                  value={dec.containerNo}
+                  onChange={(e) => updateHeader('containerNo', e.target.value)}
+                  className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-600 mb-1">进/出境关别</label>
+                <input
+                  value={dec.entryPort}
+                  onChange={(e) => updateHeader('entryPort', e.target.value)}
+                  className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5"
+                />
+              </div>
+
+              <div className="md:col-span-4">
+                <label className="block text-slate-600 mb-1">标记唛码及备注（木包装 IPPC、危包证号、减免说明等）</label>
+                <input
+                  value={dec.marksAndRemarks}
+                  onChange={(e) => updateHeader('marksAndRemarks', e.target.value)}
+                  className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5"
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* 二、商品明细列表区 */}
+          <section data-field="items" className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold text-slate-900">
+                二、商品明细与规范申报（共 {dec.items.length} 项）
+              </h2>
+              <button
+                type="button"
+                onClick={addItem}
+                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg border border-blue-200"
+              >
+                <Plus className="w-3.5 h-3.5" /> 新增商品项
+              </button>
+            </div>
+
+            {dec.items.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-600 border border-dashed border-slate-200 rounded-lg">
+                暂无商品明细，可在左侧上传商业发票自动提取，或点击右上角「新增商品项」手工录入
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {dec.items.map((item, idx) => (
+                  <div
+                    key={item.id}
+                    className="rounded-xl border border-slate-200 bg-slate-50/50 p-3.5 space-y-2.5 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 rounded bg-slate-800 text-white font-mono font-bold">
+                          第 {item.itemNo} 项
+                        </span>
+                        {item.regulatoryConditions && (
+                          <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold">
+                            监管条件: {item.regulatoryConditions}
+                          </span>
+                        )}
+                        {item.quarantineCategories && (
+                          <span className="px-2 py-0.5 rounded bg-purple-100 text-purple-800 font-medium">
+                            检疫: {item.quarantineCategories}
+                          </span>
+                        )}
+                        {typeof item.aiConfidence === 'number' && item.aiConfidence < 0.88 && (
+                          <span className="px-2 py-0.5 rounded bg-yellow-100 text-yellow-800">
+                            AI 置信度 {Math.round(item.aiConfidence * 100)}% · 建议重点复核
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setHsPickerIndex(idx);
+                            setHsPickerQuery(item.name || item.hsCode || '');
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-md"
+                        >
+                          <BookOpen className="w-3 h-3" /> 从 HS 库速选
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSpecModalIndex(idx)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md"
+                        >
+                          <SlidersHorizontal className="w-3 h-3" /> 要素结构化拼装
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeItem(idx)}
+                          className="p-1 text-slate-600 hover:text-red-500 rounded"
+                          title="删除此商品行"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 md:grid-cols-6 gap-2.5">
+                      <div>
+                        <label className="block text-xs text-slate-600 mb-0.5">10 位 HS 编码 *</label>
+                        <input
+                          data-field={`item.${idx}.hsCode`}
+                          value={item.hsCode}
+                          onChange={(e) => updateItem(idx, { hsCode: e.target.value })}
+                          placeholder="10位纯数字"
+                          className={fieldCls(
+                            `item.${idx}.hsCode`,
+                            'w-full border border-slate-300 rounded-md px-2 py-1.5 font-mono font-bold bg-white'
+                          )}
+                        />
+                      </div>
+                      <div className="col-span-2">
+                        <label className="block text-xs text-slate-600 mb-0.5">规范中文品名 *</label>
+                        <input
+                          value={item.name}
+                          onChange={(e) => updateItem(idx, { name: e.target.value })}
+                          className="w-full border border-slate-300 rounded-md px-2 py-1.5 bg-white font-medium"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-slate-600 mb-0.5">成交数量 & 单位</label>
+                        <div className="flex gap-1">
+                          <input
+                            type="number"
+                            value={item.qty}
+                            onChange={(e) => {
+                              const qty = Number(e.target.value);
+                              updateItem(idx, {
+                                qty,
+                                totalPrice: Number((qty * item.unitPrice).toFixed(2)),
+                              });
+                            }}
+                            className="w-3/5 border border-slate-300 rounded-md px-2 py-1.5 font-mono bg-white"
+                          />
+                          <input
+                            value={item.unit}
+                            onChange={(e) => updateItem(idx, { unit: e.target.value })}
+                            className="w-2/5 border border-slate-300 rounded-md px-1.5 py-1.5 bg-white"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-xs text-slate-600 mb-0.5">单价 ({dec.currency})</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={item.unitPrice}
+                          onChange={(e) => {
+                            const unitPrice = Number(e.target.value);
+                            updateItem(idx, {
+                              unitPrice,
+                              totalPrice: Number((item.qty * unitPrice).toFixed(2)),
+                            });
+                          }}
+                          className="w-full border border-slate-300 rounded-md px-2 py-1.5 font-mono bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-slate-600 mb-0.5">总价 ({dec.currency})</label>
+                        <input
+                          data-field={`item.${idx}.totalPrice`}
+                          type="number"
+                          step="0.01"
+                          value={item.totalPrice}
+                          onChange={(e) => updateItem(idx, { totalPrice: Number(e.target.value) })}
+                          className={fieldCls(
+                            `item.${idx}.totalPrice`,
+                            'w-full border border-slate-300 rounded-md px-2 py-1.5 font-mono font-bold bg-white'
+                          )}
+                        />
+                      </div>
+
+                      {/* 第二行：法定单位、净重、原产国、税率 */}
+                      <div>
+                        <label className="block text-xs text-slate-600 mb-0.5">法定第一数量/单位</label>
+                        <div className="flex gap-1">
+                          <input
+                            data-field={`item.${idx}.legalQty1`}
+                            type="number"
+                            value={item.legalQty1}
+                            onChange={(e) => updateItem(idx, { legalQty1: Number(e.target.value) })}
+                            className={fieldCls(
+                              `item.${idx}.legalQty1`,
+                              'w-3/5 border border-slate-300 rounded-md px-2 py-1.5 font-mono bg-white'
+                            )}
+                          />
+                          <input
+                            value={item.legalUnit1}
+                            onChange={(e) => updateItem(idx, { legalUnit1: e.target.value })}
+                            className="w-2/5 border border-slate-300 rounded-md px-1.5 py-1.5 bg-white"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-xs text-slate-600 mb-0.5">净重 (KG)</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={item.netWeight}
+                          onChange={(e) => updateItem(idx, { netWeight: Number(e.target.value) })}
+                          className="w-full border border-slate-300 rounded-md px-2 py-1.5 font-mono bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-slate-600 mb-0.5">原产国(地区) *</label>
+                        <input
+                          data-field={`item.${idx}.originCountry`}
+                          value={item.originCountry}
+                          onChange={(e) => updateItem(idx, { originCountry: e.target.value })}
+                          className={fieldCls(
+                            `item.${idx}.originCountry`,
+                            'w-full border border-slate-300 rounded-md px-2 py-1.5 bg-white'
+                          )}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-slate-600 mb-0.5">最终目的国</label>
+                        <input
+                          value={item.destinationCountry}
+                          onChange={(e) => updateItem(idx, { destinationCountry: e.target.value })}
+                          className="w-full border border-slate-300 rounded-md px-2 py-1.5 bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-slate-600 mb-0.5">关税% / 增值税%</label>
+                        <div className="flex gap-1">
+                          <input
+                            type="number"
+                            step="0.1"
+                            value={item.mfnDutyRate}
+                            onChange={(e) => updateItem(idx, { mfnDutyRate: Number(e.target.value) })}
+                            className="w-1/2 border border-slate-300 rounded-md px-1.5 py-1.5 font-mono bg-white"
+                          />
+                          <input
+                            type="number"
+                            step="0.1"
+                            value={item.vatRate}
+                            onChange={(e) => updateItem(idx, { vatRate: Number(e.target.value) })}
+                            className="w-1/2 border border-slate-300 rounded-md px-1.5 py-1.5 font-mono bg-white"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-xs text-slate-600 mb-0.5">消费税% / 监管</label>
+                        <div className="flex gap-1">
+                          <input
+                            type="number"
+                            step="0.1"
+                            value={item.consumptionTaxRate || 0}
+                            onChange={(e) => {
+                              const rate = Number(e.target.value);
+                              updateItem(idx, {
+                                consumptionTaxRate: rate,
+                                consumptionTaxMode: rate > 0 ? 'ad_valorem' : 'none',
+                              });
+                            }}
+                            className="w-1/2 border border-slate-300 rounded-md px-1.5 py-1.5 font-mono bg-white"
+                          />
+                          <input
+                            value={item.regulatoryConditions || ''}
+                            placeholder="A/O"
+                            onChange={(e) => updateItem(idx, { regulatoryConditions: e.target.value.toUpperCase() })}
+                            className="w-1/2 border border-slate-300 rounded-md px-1.5 py-1.5 bg-white"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* 规范申报要素整行 */}
+                    <div>
+                      <label className="flex items-center justify-between text-xs text-slate-600 mb-0.5">
+                        <span>规格型号（规范申报要素，半角竖线「|」分隔）*</span>
+                        <span className="font-mono text-xs">
+                          {new TextEncoder().encode(item.specModel || '').length} / 255 字节
+                        </span>
+                      </label>
+                      <input
+                        data-field={`item.${idx}.specModel`}
+                        value={item.specModel}
+                        onChange={(e) => updateItem(idx, { specModel: e.target.value })}
+                        placeholder="点击右上角「要素结构化拼装」按海关规范自动生成..."
+                        className={fieldCls(
+                          `item.${idx}.specModel`,
+                          'w-full border border-slate-300 rounded-md px-2.5 py-1.5 font-mono text-xs bg-white'
+                        )}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* 三、实时完税价格与税费汇总条 */}
+          <section className="bg-slate-900 text-white rounded-xl p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="font-semibold text-blue-300">
+                三、实时{dec.direction === 'import' ? '进口完税价格与应缴税费' : '出口离岸货值参考'}测算
+              </div>
+              <div className="flex items-center gap-3 text-slate-300">
+                <label className="inline-flex items-center gap-1 cursor-pointer">
+                  <span>运保分摊：</span>
+                  <select
+                    value={allocMethod}
+                    onChange={(e) => setAllocMethod(e.target.value as 'value' | 'weight')}
+                    className="bg-slate-800 border border-slate-700 rounded px-1.5 py-0.5 text-white"
+                  >
+                    <option value="value">按货值占比</option>
+                    <option value="weight">按净重占比</option>
+                  </select>
+                </label>
+                {dec.direction === 'import' && (
+                  <label className="inline-flex items-center gap-1 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={autoIns}
+                      onChange={(e) => setAutoIns(e.target.checked)}
+                    />
+                    未填保费按 0.3% 估算
+                  </label>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+              <div className="bg-slate-800/80 rounded-lg p-2.5">
+                <div className="text-slate-200">总货值 ({dec.currency})</div>
+                <div className="font-mono font-bold text-sm mt-0.5">
+                  {taxResult.totalGoodsValueForeign.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
+                </div>
+              </div>
+              <div className="bg-slate-800/80 rounded-lg p-2.5">
+                <div className="text-slate-200">
+                  {dec.direction === 'import' ? '海关完税总价 (CNY)' : '参考离岸价 (CNY)'}
+                </div>
+                <div className="font-mono font-bold text-sm mt-0.5">
+                  ¥ {taxResult.totalDutiableValueCny.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
+                </div>
+              </div>
+              <div className="bg-slate-800/80 rounded-lg p-2.5">
+                <div className="text-slate-200">关税 / 消费税</div>
+                <div className="font-mono font-bold text-sm text-amber-300 mt-0.5">
+                  ¥ {taxResult.totalDuty.toFixed(2)} / ¥ {taxResult.totalConsumptionTax.toFixed(2)}
+                </div>
+              </div>
+              <div className="bg-slate-800/80 rounded-lg p-2.5">
+                <div className="text-slate-200">进口增值税</div>
+                <div className="font-mono font-bold text-sm text-sky-300 mt-0.5">
+                  ¥ {taxResult.totalVat.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
+                </div>
+              </div>
+              <div className="bg-emerald-950/80 border border-emerald-700/60 rounded-lg p-2.5">
+                <div className="text-emerald-300">预计税费合计 ({taxResult.comprehensiveTaxRate}%)</div>
+                <div className="font-mono font-bold text-base text-emerald-400 mt-0.5">
+                  ¥ {taxResult.totalTax.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
+                </div>
+              </div>
+            </div>
+          </section>
+        </main>
+
+        {/* 右栏：实时智能审单中心 */}
+        <aside className="w-80 shrink-0 bg-white border-l border-slate-200 flex flex-col overflow-hidden">
+          <div className="p-4 border-b border-slate-200 space-y-3 bg-slate-50/70">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900">智能审单中心</h3>
+              <span
+                className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${
+                  ruleAudit.passed
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'bg-red-100 text-red-700'
+                }`}
+              >
+                合规分 {ruleAudit.score}
+              </span>
+            </div>
+
+            {/* 健康分进度条 */}
+            <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
+              <div
+                className={`h-full transition-all duration-300 ${
+                  ruleAudit.score >= 85
+                    ? 'bg-emerald-500'
+                    : ruleAudit.score >= 60
+                      ? 'bg-amber-500'
+                      : 'bg-red-500'
+                }`}
+                style={{ width: `${ruleAudit.score}%` }}
+              />
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 text-center text-xs">
+              <div className="rounded-lg bg-red-50 border border-red-200/70 py-1.5">
+                <div className="font-bold text-red-600 text-sm">
+                  {combinedIssues.filter((i) => i.severity === 'error').length}
+                </div>
+                <div className="text-xs text-red-700">红灯必改</div>
+              </div>
+              <div className="rounded-lg bg-amber-50 border border-amber-200/70 py-1.5">
+                <div className="font-bold text-amber-700 text-sm">
+                  {combinedIssues.filter((i) => i.severity === 'warning').length}
+                </div>
+                <div className="text-xs text-amber-800">黄灯预警</div>
+              </div>
+              <div className="rounded-lg bg-sky-50 border border-sky-200/70 py-1.5">
+                <div className="font-bold text-sky-700 text-sm">
+                  {combinedIssues.filter((i) => i.severity === 'info').length}
+                </div>
+                <div className="text-xs text-sky-800">蓝灯建议</div>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5">
+            {combinedIssues.length === 0 ? (
+              <div className="p-6 text-center space-y-2 bg-emerald-50/70 rounded-xl border border-emerald-200">
+                <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto" />
+                <div className="text-sm font-semibold text-emerald-900">全部硬规则审单通过！</div>
+                <p className="text-xs text-emerald-700">
+                  单单数据一致、权重金额合规，可预览草单发客户确认或导出单一窗口模板。
+                </p>
+              </div>
+            ) : (
+              combinedIssues.map((issue) => {
+                const style =
+                  issue.severity === 'error'
+                    ? {
+                        box: 'border-red-200 bg-red-50/60 hover:bg-red-50',
+                        icon: <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />,
+                        badge: 'bg-red-100 text-red-700',
+                      }
+                    : issue.severity === 'warning'
+                      ? {
+                          box: 'border-amber-200 bg-amber-50/60 hover:bg-amber-50',
+                          icon: <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />,
+                          badge: 'bg-amber-100 text-amber-800',
+                        }
+                      : {
+                          box: 'border-sky-200 bg-sky-50/60 hover:bg-sky-50',
+                          icon: <Info className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />,
+                          badge: 'bg-sky-100 text-sky-800',
+                        };
+
+                return (
+                  <div
+                    key={issue.id}
+                    onClick={() => locateField(issue.fieldPath)}
+                    className={`rounded-xl border p-3 space-y-1.5 transition-colors ${style.box} ${
+                      issue.fieldPath ? 'cursor-pointer' : ''
+                    }`}
+                  >
+                    <div className="flex items-start gap-2">
+                      {style.icon}
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-xs font-bold text-slate-900">{issue.title}</span>
+                          <span className={`text-xs px-1.5 py-0.5 rounded font-medium shrink-0 ${style.badge}`}>
+                            {issue.category}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-700 mt-1 leading-relaxed">{issue.message}</p>
+                        <p className="text-xs text-slate-600 mt-1 bg-white/80 rounded p-1.5 border border-slate-200/60">
+                          💡 {issue.suggestion}
+                        </p>
+                        {issue.fieldPath && (
+                          <div className="text-xs text-blue-600 font-medium mt-1">
+                            点击定位到对应出错字段 →
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </aside>
+      </div>
+
+      {/* 弹窗 1：规范申报要素结构化拼装 */}
+      {specModalIndex !== null && dec.items[specModalIndex] && (
+        <SpecElementModal
+          open
+          direction={dec.direction}
+          itemName={dec.items[specModalIndex].name}
+          hsCode={dec.items[specModalIndex].hsCode}
+          initialSpecModel={dec.items[specModalIndex].specModel}
+          templateElements={matchedSpecTemplate}
+          onClose={() => setSpecModalIndex(null)}
+          onConfirm={(specModel, specFields) => {
+            updateItem(specModalIndex, { specModel, specFields });
+            setSpecModalIndex(null);
+            onNotify('已按规范申报顺序自动拼装并回填', 'success');
+          }}
+        />
+      )}
+
+      {/* 弹窗 2：从本地 HS 库速选 */}
+      {hsPickerIndex !== null && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-2xl bg-white rounded-xl shadow-2xl border border-slate-200 flex flex-col max-h-[82vh]">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200">
+              <div className="text-sm font-bold text-slate-900">
+                为第 {hsPickerIndex + 1} 项商品速选 HS 归类模板
+              </div>
+              <button
+                onClick={() => setHsPickerIndex(null)}
+                className="p-1 text-slate-600 hover:text-slate-600 rounded"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-3 border-b border-slate-100">
+              <input
+                autoFocus
+                value={hsPickerQuery}
+                onChange={(e) => setHsPickerQuery(e.target.value)}
+                placeholder="输入品名、关键词或 HS 编码筛选..."
+                className="w-full text-sm border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:border-blue-500"
+              />
+            </div>
+            <div className="p-3 overflow-y-auto space-y-2 flex-1">
+              {filteredHsPicker.length === 0 ? (
+                <div className="p-6 text-center text-xs text-slate-600">
+                  本地归类库未命中，可前往顶部「HS 归类助手」用 AI 推理并一键收录
+                </div>
+              ) : (
+                filteredHsPicker.map((entry) => (
+                  <div
+                    key={entry.id}
+                    onClick={() => applyHsToRow(hsPickerIndex, entry)}
+                    className="p-3 rounded-lg border border-slate-200 hover:border-blue-400 hover:bg-blue-50/40 cursor-pointer flex items-center justify-between gap-3"
+                  >
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-bold text-blue-700 text-sm">{entry.hsCode}</span>
+                        <span className="font-semibold text-slate-900 text-sm">{entry.name}</span>
+                      </div>
+                      <div className="text-xs text-slate-600 mt-1">
+                        关税 {entry.mfnDutyRate}% · 增值税 {entry.vatRate}% · 法1单位 {entry.legalUnit1}
+                        {entry.regulatoryConditions ? ` · 监管 ${entry.regulatoryConditions}` : ''}
+                      </div>
+                    </div>
+                    <span className="text-xs font-medium text-blue-600 shrink-0">点击套用 →</span>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 弹窗 3：标准报关草单预览与打印/存 PDF */}
+      <DraftPreviewModal
+        open={showDraftModal}
+        declaration={dec}
+        onClose={() => setShowDraftModal(false)}
+        onExportExcel={() => void handleExportExcel()}
+      />
+    </div>
+  );
+};

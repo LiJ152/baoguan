@@ -1,0 +1,210 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Award,
+  Star,
+  Zap,
+  ArrowRight,
+  CheckCircle2,
+  Clock,
+  BookOpenCheck,
+  AlertCircle,
+} from 'lucide-react';
+import { TrainingOverview } from '@shared/types/training.js';
+import { api } from '../api';
+
+interface LearningMapProps {
+  onStartLesson: (lessonId: string) => void;
+  onStartRandomDrill: () => void;
+  onOpenKnowledge: (tab?: 'guide' | 'mistakes') => void;
+  onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
+}
+
+const MODE_STYLE: Record<string, { label: string; badge: string; bar: string }> = {
+  guided: { label: '引导实操', badge: 'bg-blue-50 text-blue-700', bar: 'bg-blue-600' },
+  fix_errors: { label: '错单找茬', badge: 'bg-amber-50 text-amber-800', bar: 'bg-amber-500' },
+  exam: { label: '出师大考', badge: 'bg-rose-50 text-rose-700', bar: 'bg-rose-500' },
+};
+
+export const LearningMap: React.FC<LearningMapProps> = ({
+  onStartLesson,
+  onStartRandomDrill,
+  onOpenKnowledge,
+  onNotify,
+}) => {
+  const [overview, setOverview] = useState<TrainingOverview | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    setLoading(true);
+    void api
+      .getTrainingOverview()
+      .then(setOverview)
+      .catch((err) => onNotify(err instanceof Error ? err.message : '加载学习地图失败', 'error'))
+      .finally(() => setLoading(false));
+  }, []);
+
+  if (loading || !overview) {
+    return <div className="p-16 text-center text-sm text-slate-500">正在加载学习进度...</div>;
+  }
+
+  const progressPct = Math.round((overview.passedCount / Math.max(1, overview.totalLessons)) * 100);
+  const recommendedLesson =
+    overview.lessons.find((l) => l.progress.status !== 'passed') || overview.lessons[0];
+
+  return (
+    <div className="max-w-5xl mx-auto px-6 py-8 space-y-8">
+      {/* 顶部旗舰视觉焦点 Hero 卡（深海蓝 + 琥珀金主次分明） */}
+      <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0f294a] via-[#153a66] to-[#1b4b82] text-white p-7 shadow-xl">
+        {/* 装饰性柔和光晕 */}
+        <div className="pointer-events-none absolute -right-20 -top-20 w-72 h-72 rounded-full bg-blue-400/15 blur-3xl" />
+        <div className="pointer-events-none absolute right-24 -bottom-24 w-64 h-64 rounded-full bg-amber-400/10 blur-3xl" />
+
+        <div className="relative flex flex-wrap items-center justify-between gap-6">
+          <div className="space-y-3 max-w-xl">
+            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-300 bg-amber-400/15 border border-amber-300/30 px-3 py-1 rounded-full">
+              <Award className="w-3.5 h-3.5" />
+              Lv.{overview.rankLevel} {overview.rankTitle}
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">
+              报关新手过渡实训营
+            </h1>
+            <p className="text-sm text-blue-50 leading-relaxed">
+              对照高仿真英文商业发票、装箱单与海运提单分步实操，交卷自动打分并记录错题——零风险练熟再上「单一窗口」。
+            </p>
+
+            {/* 进度条 */}
+            <div className="pt-2 max-w-md space-y-1.5">
+              <div className="flex items-center justify-between text-xs text-blue-100">
+                <span>通关进度 <strong className="text-white font-mono">{overview.passedCount} / {overview.totalLessons}</strong></span>
+                <span>{overview.nextRankTip}</span>
+              </div>
+              <div className="w-full h-2 bg-white/15 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-amber-400 to-emerald-400 rounded-full transition-all duration-500"
+                  style={{ width: `${Math.max(4, progressPct)}%` }}
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* 右侧主行动区 */}
+          <div className="flex flex-col gap-3 min-w-[230px]">
+            <button
+              onClick={() => onStartLesson(recommendedLesson.id)}
+              className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-sm shadow-lg transition-all hover:-translate-y-0.5"
+            >
+              {overview.passedCount === 0 ? '开始第 1 关实操' : `继续挑战第 ${recommendedLesson.order} 关`}
+              <ArrowRight className="w-4 h-4" />
+            </button>
+
+            <button
+              onClick={onStartRandomDrill}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-white/12 hover:bg-white/20 text-white border border-white/20 font-medium text-xs transition-colors"
+            >
+              <Zap className="w-3.5 h-3.5 text-amber-300" /> 来一局 3 分钟「随机错单找茬」
+            </button>
+
+            <div className="flex items-center justify-between px-1 pt-1 text-xs text-blue-50">
+              <span>平均分 <strong className="font-mono text-white">{overview.averageScore}</strong></span>
+              <button
+                onClick={() => onOpenKnowledge('mistakes')}
+                className="hover:text-amber-300 inline-flex items-center gap-1 transition-colors"
+              >
+                <AlertCircle className="w-3.5 h-3.5 text-amber-300" />
+                错题本 <strong className="font-mono text-white">{overview.unmasteredMistakes}</strong>
+              </button>
+              <button
+                onClick={() => onOpenKnowledge('guide')}
+                className="hover:text-white inline-flex items-center gap-1 transition-colors"
+              >
+                <BookOpenCheck className="w-3.5 h-3.5" /> 速查
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 6 大阶梯实操关卡（清晰浮起卡片 + 顶部色彩标识条） */}
+      <section className="space-y-4">
+        <div className="flex items-baseline justify-between">
+          <h2 className="text-base font-bold text-slate-900">实操闯关路线（共 6 关）</h2>
+          <span className="text-xs text-slate-600">按顺序循序渐进，也支持随时跳关专项练习</span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+          {overview.lessons.map((lesson) => {
+            const passed = lesson.progress.status === 'passed';
+            const style = MODE_STYLE[lesson.mode] || MODE_STYLE.guided;
+            const shortTitle = lesson.title.replace(/^第\s*\d+\s*关[：:]\s*/, '');
+
+            return (
+              <div
+                key={lesson.id}
+                onClick={() => onStartLesson(lesson.id)}
+                className="group relative overflow-hidden bg-white rounded-2xl border border-slate-200/80 card-elevated cursor-pointer transition-all duration-200 hover:-translate-y-0.5 flex flex-col justify-between"
+              >
+                {/* 左侧精致色条区分关卡类型 */}
+                <div className={`absolute left-0 top-0 bottom-0 w-1.5 ${passed ? 'bg-emerald-500' : style.bar}`} />
+
+                <div className="p-5 pl-6 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <span
+                        className={`w-7 h-7 rounded-lg flex items-center justify-center font-mono font-bold text-xs ${
+                          passed
+                            ? 'bg-emerald-100 text-emerald-700'
+                            : 'bg-[#0f294a] text-white'
+                        }`}
+                      >
+                        {passed ? <CheckCircle2 className="w-4 h-4" /> : `0${lesson.order}`}
+                      </span>
+                      <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-md ${style.badge}`}>
+                        {style.label}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-0.5">
+                      {[1, 2, 3].map((s) => (
+                        <Star
+                          key={s}
+                          className={`w-4 h-4 ${
+                            s <= lesson.progress.stars
+                              ? 'text-amber-400 fill-amber-400'
+                              : 'text-slate-200'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <h3 className="font-bold text-slate-900 text-base group-hover:text-blue-700 transition-colors">
+                      {shortTitle}
+                    </h3>
+                    <p className="text-[13px] text-slate-600 mt-1.5 leading-relaxed">{lesson.subtitle}</p>
+                  </div>
+                </div>
+
+                <div className="px-5 pl-6 py-3 bg-slate-50 border-t border-slate-200/70 flex items-center justify-between text-xs">
+                  <div className="flex items-center gap-3 text-slate-600">
+                    <span className="inline-flex items-center gap-1">
+                      <Clock className="w-3.5 h-3.5 text-slate-500" /> {lesson.estimatedMinutes} 分钟
+                    </span>
+                    {lesson.progress.attempts > 0 && (
+                      <span className="text-slate-700 font-medium">
+                        最高 <strong className="font-mono text-blue-700">{lesson.progress.bestScore}</strong> 分
+                      </span>
+                    )}
+                  </div>
+                  <span className="font-semibold text-blue-700 group-hover:translate-x-0.5 transition-transform inline-flex items-center gap-1">
+                    {passed ? '再练一次' : '进入实操'} <ArrowRight className="w-3.5 h-3.5" />
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    </div>
+  );
+};
