@@ -45,7 +45,7 @@ interface ToastState {
 
 export const App: React.FC = () => {
   const [tab, setTab] = useState<NavTab>('map');
-  const [toolSubTab, setToolSubTab] = useState<ToolSubTab>('hs');
+  const [toolSubTab, setToolSubTab] = useState<ToolSubTab>('free_dashboard');
   const [activeLessonId, setActiveLessonId] = useState<string>('lesson-1');
   const [customLessonPair, setCustomLessonPair] = useState<{
     lesson: TrainingLesson;
@@ -100,6 +100,12 @@ export const App: React.FC = () => {
     refreshHs();
   };
 
+  const handleStartRealDoc = () => {
+    setToolSubTab('free_dashboard');
+    setTab('tools');
+    refreshHs();
+  };
+
   const handleStartHsQuiz = () => {
     setTab('hs_quiz');
   };
@@ -148,12 +154,22 @@ export const App: React.FC = () => {
             {[
               {
                 id: 'map',
-                label: '闯关实训',
+                label: '首页 · 练单',
                 icon: GraduationCap,
                 activeIds: ['map', 'training', 'custom_lesson', 'random_drill', 'hs_quiz', 'crisis_drill'],
               },
-              { id: 'knowledge', label: '全景课与错题本', icon: BookOpenCheck, activeIds: ['knowledge'] },
-              { id: 'tools', label: '实用工具', icon: Wrench, activeIds: ['tools', 'free_workspace'] },
+              {
+                id: 'tools',
+                label: '传真单 · 审单',
+                icon: Wrench,
+                activeIds: ['tools', 'free_workspace'],
+              },
+              {
+                id: 'knowledge',
+                label: '查词与错题',
+                icon: BookOpenCheck,
+                activeIds: ['knowledge'],
+              },
             ].map((item) => {
               const Icon = item.icon;
               const active = item.activeIds.includes(tab);
@@ -200,6 +216,7 @@ export const App: React.FC = () => {
           <LearningMap
             onStartLesson={handleStartLesson}
             onStartCustomLesson={handleStartCustomLesson}
+            onStartRealDoc={handleStartRealDoc}
             onStartRandomDrill={handleStartRandomDrill}
             onStartHsQuiz={handleStartHsQuiz}
             onStartCrisisDrill={handleStartCrisisDrill}
@@ -280,9 +297,9 @@ export const App: React.FC = () => {
             <div className="bg-white border-b border-slate-200/80 px-6 py-2.5">
               <div className="max-w-7xl mx-auto flex items-center gap-2">
                 {[
+                  { id: 'free_dashboard', label: '我的真单台账（上传识别 & 审单）' },
                   { id: 'hs', label: 'HS 归类库' },
-                  { id: 'tax', label: '进口税费秒算器' },
-                  { id: 'free_dashboard', label: '自由制单练习（出师过渡）' },
+                  { id: 'tax', label: '税费秒算器' },
                 ].map((sub) => (
                   <button
                     key={sub.id}

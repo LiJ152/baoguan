@@ -1,29 +1,25 @@
 ﻿import React, { useEffect, useState } from 'react';
 import {
-  Award,
-  Star,
-  Zap,
   ArrowRight,
   CheckCircle2,
-  Clock,
-  BookOpenCheck,
-  AlertCircle,
-  BrainCircuit,
+  FileUp,
+  GraduationCap,
   Sparkles,
+  BrainCircuit,
   ShieldAlert,
-  Flame,
+  Zap,
+  BookOpen,
 } from 'lucide-react';
 import { Declaration } from '@shared/types/index.js';
 import { TrainingLesson, TrainingOverview } from '@shared/types/training.js';
 import { api } from '../api';
-import { AbilityRadarCard } from '../components/AbilityRadarCard';
-import { CertificateModal } from '../components/CertificateModal';
 import { AiLessonGeneratorModal } from '../components/AiLessonGeneratorModal';
 import { KnowledgeSubTab } from './KnowledgeGuide';
 
 interface LearningMapProps {
   onStartLesson: (lessonId: string) => void;
   onStartCustomLesson: (lesson: TrainingLesson, declaration: Declaration) => void;
+  onStartRealDoc: () => void;
   onStartRandomDrill: (focusCategory?: string) => void;
   onStartHsQuiz: () => void;
   onStartCrisisDrill: () => void;
@@ -31,17 +27,10 @@ interface LearningMapProps {
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
-const MODE_STYLE: Record<string, { label: string; badge: string; bar: string }> = {
-  guided: { label: '引导实操', badge: 'bg-blue-50 text-blue-700', bar: 'bg-blue-600' },
-  fix_errors: { label: '错单找茬', badge: 'bg-amber-50 text-amber-800', bar: 'bg-amber-500' },
-  exam: { label: '出师大考', badge: 'bg-rose-50 text-rose-700', bar: 'bg-rose-500' },
-};
-
-type LessonFilter = 'all' | 'todo' | 'guided' | 'challenge';
-
 export const LearningMap: React.FC<LearningMapProps> = ({
   onStartLesson,
   onStartCustomLesson,
+  onStartRealDoc,
   onStartRandomDrill,
   onStartHsQuiz,
   onStartCrisisDrill,
@@ -50,8 +39,6 @@ export const LearningMap: React.FC<LearningMapProps> = ({
 }) => {
   const [overview, setOverview] = useState<TrainingOverview | null>(null);
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState<LessonFilter>('all');
-  const [showCertModal, setShowCertModal] = useState(false);
   const [showAiGenModal, setShowAiGenModal] = useState(false);
 
   useEffect(() => {
@@ -59,64 +46,56 @@ export const LearningMap: React.FC<LearningMapProps> = ({
     void api
       .getTrainingOverview()
       .then(setOverview)
-      .catch((err) => onNotify(err instanceof Error ? err.message : '加载学习地图失败', 'error'))
+      .catch((err) => onNotify(err instanceof Error ? err.message : '加载失败', 'error'))
       .finally(() => setLoading(false));
   }, []);
 
   if (loading || !overview) {
-    return <div className="p-16 text-center text-sm text-slate-600">正在加载学习进度与 5 维能力画像...</div>;
+    return <div className="p-16 text-center text-sm text-slate-700">正在加载...</div>;
   }
 
   const progressPct = Math.round((overview.passedCount / Math.max(1, overview.totalLessons)) * 100);
-  const recommendedLesson =
+  const nextLesson =
     overview.lessons.find((l) => l.progress.status !== 'passed') || overview.lessons[0];
-  const allPassed = overview.passedCount >= overview.totalLessons;
-
-  const visibleLessons = overview.lessons.filter((l) => {
-    if (filter === 'todo') return l.progress.status !== 'passed';
-    if (filter === 'guided') return l.mode === 'guided';
-    if (filter === 'challenge') return l.mode === 'fix_errors' || l.mode === 'exam';
-    return true;
-  });
 
   return (
-    <div className="max-w-5xl mx-auto px-6 py-8 space-y-7">
-      {/* 顶部旗舰视觉焦点 Hero 卡（深海蓝 + 琥珀金主次分明） */}
-      <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0f294a] via-[#153a66] to-[#1b4b82] text-white p-7 shadow-xl">
-        <div className="pointer-events-none absolute -right-20 -top-20 w-72 h-72 rounded-full bg-blue-400/15 blur-3xl" />
-        <div className="pointer-events-none absolute right-24 -bottom-24 w-64 h-64 rounded-full bg-amber-400/10 blur-3xl" />
+    <div className="max-w-5xl mx-auto px-6 py-8 space-y-8">
+      {/* 极简核心双入口：一眼看清就做两件事 */}
+      <section className="grid grid-cols-1 md:grid-cols-2 gap-5">
+        {/* 入口 1：新手按顺序练单（深海蓝主角卡） */}
+        <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0f294a] via-[#153a66] to-[#1b4b82] text-white p-7 shadow-xl flex flex-col justify-between gap-6">
+          <div className="pointer-events-none absolute -right-16 -top-16 w-56 h-56 rounded-full bg-blue-400/15 blur-3xl" />
 
-        <div className="relative flex flex-wrap items-center justify-between gap-6">
-          <div className="space-y-3 max-w-xl">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-300 bg-amber-400/15 border border-amber-300/30 px-3 py-1 rounded-full">
-                <Award className="w-3.5 h-3.5" />
-                Lv.{overview.rankLevel} {overview.rankTitle}
-              </div>
-              <div className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-200 bg-emerald-400/15 border border-emerald-300/30 px-3 py-1 rounded-full">
-                <Flame className="w-3.5 h-3.5 text-amber-300" />
-                {overview.studyStreakDays && overview.studyStreakDays > 0
-                  ? `连续实操 ${overview.studyStreakDays} 天`
-                  : '今日开启打卡'}
-              </div>
+          <div className="relative space-y-3">
+            <div className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-300 bg-white/10 px-3 py-1 rounded-full">
+              <GraduationCap className="w-4 h-4" />
+              路径一 · 新手从零练手
             </div>
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">
-              报关新手过渡实训营
-            </h1>
+            <h1 className="text-2xl font-bold tracking-tight">按顺序把 8 票仿真单练熟</h1>
             <p className="text-sm text-blue-50 leading-relaxed">
-              对照高仿真英文商业发票、装箱单与海空运提单分步实操，模拟真实「单一窗口」海关电子回执与税单，零风险练熟再上岗。
+              看左边英文商业发票和提单，填右边报关单。边填边查错，交卷立刻模拟海关审单回执，零风险练熟再上「单一窗口」。
             </p>
 
-            {/* 进度条 */}
-            <div className="pt-2 max-w-md space-y-1.5">
+            {/* 极简进度条 */}
+            <div className="pt-2 space-y-1.5">
               <div className="flex items-center justify-between text-xs text-blue-100">
                 <span>
-                  通关进度{' '}
-                  <strong className="text-white font-mono">
-                    {overview.passedCount} / {overview.totalLessons}
+                  主线进度{' '}
+                  <strong className="font-mono text-white">
+                    {overview.passedCount} / {overview.totalLessons} 关
                   </strong>
                 </span>
-                <span>{overview.nextRankTip}</span>
+                {overview.unmasteredMistakes > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenKnowledge('mistakes')}
+                    className="text-amber-300 hover:underline font-semibold"
+                  >
+                    {overview.unmasteredMistakes} 条待复习错题 →
+                  </button>
+                ) : (
+                  <span>零错题积累</span>
+                )}
               </div>
               <div className="w-full h-2 bg-white/15 rounded-full overflow-hidden">
                 <div
@@ -127,202 +106,165 @@ export const LearningMap: React.FC<LearningMapProps> = ({
             </div>
           </div>
 
-          {/* 右侧主行动区（3 个清晰层次动作） */}
-          <div className="flex flex-col gap-2.5 min-w-[245px]">
+          <div className="relative">
             <button
-              onClick={() => onStartLesson(recommendedLesson.id)}
-              className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-sm shadow-lg transition-all hover:-translate-y-0.5"
+              type="button"
+              onClick={() => onStartLesson(nextLesson.id)}
+              className="w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-base shadow-lg transition-all hover:-translate-y-0.5"
             >
-              {overview.passedCount === 0 ? '开始第 1 关实操' : `继续挑战第 ${recommendedLesson.order} 关`}
+              {overview.passedCount === 0
+                ? '开始第 1 关：看单录表头'
+                : overview.passedCount >= overview.totalLessons
+                  ? '再练一遍第 1 关'
+                  : `继续第 ${nextLesson.order} 关实操`}
               <ArrowRight className="w-4 h-4" />
             </button>
+          </div>
+        </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                onClick={() => setShowAiGenModal(true)}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-blue-500/30 hover:bg-blue-500/45 text-white border border-blue-300/35 font-semibold text-xs transition-colors"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                AI 定制单
-              </button>
-              <button
-                onClick={onStartHsQuiz}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/20 font-semibold text-xs transition-colors"
-              >
-                <BrainCircuit className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                HS 归类快训
-              </button>
-              <button
-                onClick={onStartCrisisDrill}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white/12 hover:bg-white/22 text-white border border-white/20 font-semibold text-xs transition-colors"
-              >
-                <ShieldAlert className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                口岸应急
-              </button>
-              <button
-                onClick={() => onStartRandomDrill()}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white/12 hover:bg-white/22 text-white border border-white/20 font-semibold text-xs transition-colors"
-              >
-                <Zap className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                随机找茬
-              </button>
+        {/* 入口 2：传我的真单子（清雅高对比实干卡） */}
+        <div className="rounded-2xl bg-white border-2 border-[#0f294a]/15 p-7 card-elevated flex flex-col justify-between gap-6">
+          <div className="space-y-3">
+            <div className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-800 bg-blue-50 border border-blue-200 px-3 py-1 rounded-full">
+              <FileUp className="w-4 h-4" />
+              路径二 · 真实干活过渡
             </div>
+            <h2 className="text-2xl font-bold text-slate-950 tracking-tight">
+              传我的真单子，让 AI 带着填 & 审单
+            </h2>
+            <p className="text-sm text-slate-700 leading-relaxed">
+              手头有真实商业发票、装箱单或提单（PDF / 截图 / Excel）？直接传进来，DeepSeek 自动提取内容，并用 22 条海关规则提前帮你排掉退单雷区。
+            </p>
 
-            <div className="flex items-center justify-between px-1 pt-0.5 text-xs text-blue-50">
-              <span>
-                平均分 <strong className="font-mono text-white">{overview.averageScore}</strong>
-              </span>
+            <div className="pt-1 grid grid-cols-3 gap-2 text-xs text-slate-700">
+              <div className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 font-semibold text-center">
+                ① 上传发票/箱单
+              </div>
+              <div className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 font-semibold text-center">
+                ② AI 提取 + 审单
+              </div>
+              <div className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 font-semibold text-center">
+                ③ 导出单一窗口表
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              onClick={onStartRealDoc}
+              className="w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-[#0f294a] hover:bg-blue-900 text-white font-bold text-base shadow-md transition-all hover:-translate-y-0.5"
+            >
+              上传真实单据 / 开始制单
+              <ArrowRight className="w-4 h-4" />
+            </button>
+            <div className="text-center">
               <button
-                onClick={() => onOpenKnowledge('mistakes')}
-                className="hover:text-amber-300 inline-flex items-center gap-1 transition-colors"
+                type="button"
+                onClick={() => setShowAiGenModal(true)}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline"
               >
-                <AlertCircle className="w-3.5 h-3.5 text-amber-300" />
-                错题本 <strong className="font-mono text-white">{overview.unmasteredMistakes}</strong>
-              </button>
-              <button
-                onClick={() => onOpenKnowledge('flow')}
-                className="hover:text-white inline-flex items-center gap-1 transition-colors"
-              >
-                <BookOpenCheck className="w-3.5 h-3.5" /> 全景课
+                <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                手头没真单？输入你的产品，让 DeepSeek 定制一票练习单
               </button>
             </div>
           </div>
         </div>
       </section>
 
-      {/* 5 维报关能力雷达图 + 近期申报轨迹 + 结业证书入口 */}
-      {overview.abilityRadar && (
-        <AbilityRadarCard
-          radar={overview.abilityRadar}
-          recentSubmissions={overview.recentSubmissions || []}
-          allPassed={allPassed}
-          onStartWeakestDrill={(actionType, focusCategory) => {
-            if (actionType === 'hs_quiz') {
-              onStartHsQuiz();
-            } else {
-              onStartRandomDrill(focusCategory);
-            }
-          }}
-          onOpenCertificate={() => setShowCertModal(true)}
-        />
-      )}
-
-      {/* 8 大阶梯实操关卡（带轻量筛选） */}
-      <section className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-bold text-slate-900">
-              实操闯关路线（共 {overview.totalLessons} 关）
-            </h2>
-            <p className="text-xs text-slate-600 mt-0.5">
-              从看单录表头到 RCEP 享惠、旧机电与新能源危品全覆盖，支持按顺序通关或随时跳关专练
-            </p>
-          </div>
-          <div className="inline-flex rounded-xl bg-white border border-slate-200 p-1 text-xs font-semibold">
-            {[
-              { id: 'all', label: '全部关卡' },
-              { id: 'todo', label: '待通关' },
-              { id: 'guided', label: '引导实操' },
-              { id: 'challenge', label: '找茬与大考' },
-            ].map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => setFilter(f.id as LessonFilter)}
-                className={`px-3 py-1 rounded-lg transition-colors ${
-                  filter === f.id ? 'bg-[#0f294a] text-white' : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
+      {/* 极简主线列表：1~8 关，按顺序一路练完就能独立上岗 */}
+      <section className="space-y-3.5">
+        <div className="flex items-baseline justify-between">
+          <h2 className="text-base font-bold text-slate-950">主线实操清单（共 {overview.totalLessons} 关，由浅入深）</h2>
+          <button
+            type="button"
+            onClick={() => onOpenKnowledge('flow')}
+            className="text-xs font-semibold text-blue-700 hover:underline inline-flex items-center gap-1"
+          >
+            <BookOpen className="w-3.5 h-3.5" /> 零基础先花 2 分钟看通关 7 步流程 →
+          </button>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          {visibleLessons.map((lesson) => {
+        <div className="bg-white rounded-2xl border border-slate-200 card-elevated divide-y divide-slate-100 overflow-hidden">
+          {overview.lessons.map((lesson) => {
             const passed = lesson.progress.status === 'passed';
-            const style = MODE_STYLE[lesson.mode] || MODE_STYLE.guided;
+            const isNext = lesson.id === nextLesson.id && !passed;
             const shortTitle = lesson.title.replace(/^第\s*\d+\s*关[：:]\s*/, '');
 
             return (
               <div
                 key={lesson.id}
                 onClick={() => onStartLesson(lesson.id)}
-                className="group relative overflow-hidden bg-white rounded-2xl border border-slate-200/80 card-elevated cursor-pointer transition-all duration-200 hover:-translate-y-0.5 flex flex-col justify-between"
+                className={`px-5 py-4 flex items-center justify-between gap-4 cursor-pointer transition-colors ${
+                  isNext ? 'bg-blue-50/50 hover:bg-blue-50' : 'hover:bg-slate-50'
+                }`}
               >
-                <div className={`absolute left-0 top-0 bottom-0 w-1.5 ${passed ? 'bg-emerald-500' : style.bar}`} />
-
-                <div className="p-5 pl-6 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <span
-                        className={`w-7 h-7 rounded-lg flex items-center justify-center font-mono font-bold text-xs ${
-                          passed
-                            ? 'bg-emerald-100 text-emerald-700'
-                            : 'bg-[#0f294a] text-white'
-                        }`}
-                      >
-                        {passed ? <CheckCircle2 className="w-4 h-4" /> : `0${lesson.order}`}
-                      </span>
-                      <span className={`text-xs font-semibold px-2 py-0.5 rounded-md ${style.badge}`}>
-                        {style.label}
-                      </span>
-                      {lesson.order >= 7 && (
-                        <span className="text-xs font-bold px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700">
-                          进阶实战
+                <div className="flex items-center gap-4 min-w-0">
+                  <span
+                    className={`w-9 h-9 rounded-xl flex items-center justify-center font-mono font-bold text-sm shrink-0 ${
+                      passed
+                        ? 'bg-emerald-100 text-emerald-700'
+                        : isNext
+                          ? 'bg-amber-400 text-slate-950 shadow-xs'
+                          : 'bg-slate-100 text-slate-800'
+                    }`}
+                  >
+                    {passed ? <CheckCircle2 className="w-5 h-5" /> : `0${lesson.order}`}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-bold text-sm text-slate-950">{shortTitle}</span>
+                      {isNext && (
+                        <span className="px-2 py-0.5 rounded-md bg-blue-700 text-white text-xs font-bold">
+                          建议下一步
+                        </span>
+                      )}
+                      {passed && (
+                        <span className="text-xs font-mono font-bold text-emerald-700">
+                          已通关 · {lesson.progress.bestScore} 分
                         </span>
                       )}
                     </div>
-
-                    <div className="flex items-center gap-0.5">
-                      {[1, 2, 3].map((s) => (
-                        <Star
-                          key={s}
-                          className={`w-4 h-4 ${
-                            s <= lesson.progress.stars
-                              ? 'text-amber-400 fill-amber-400'
-                              : 'text-slate-200'
-                          }`}
-                        />
-                      ))}
-                    </div>
-                  </div>
-
-                  <div>
-                    <h3 className="font-bold text-slate-900 text-base group-hover:text-blue-700 transition-colors">
-                      {shortTitle}
-                    </h3>
-                    <p className="text-[13px] text-slate-600 mt-1.5 leading-relaxed">{lesson.subtitle}</p>
+                    <p className="text-xs text-slate-700 mt-0.5 truncate">{lesson.subtitle}</p>
                   </div>
                 </div>
 
-                <div className="px-5 pl-6 py-3 bg-slate-50 border-t border-slate-200/70 flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-3 text-slate-600">
-                    <span className="inline-flex items-center gap-1">
-                      <Clock className="w-3.5 h-3.5 text-slate-700" /> {lesson.estimatedMinutes} 分钟
-                    </span>
-                    {lesson.progress.attempts > 0 && (
-                      <span className="text-slate-700 font-medium">
-                        最高 <strong className="font-mono text-blue-700">{lesson.progress.bestScore}</strong> 分
-                      </span>
-                    )}
-                  </div>
-                  <span className="font-semibold text-blue-700 group-hover:translate-x-0.5 transition-transform inline-flex items-center gap-1">
-                    {passed ? '再练一次' : '进入实操'} <ArrowRight className="w-3.5 h-3.5" />
-                  </span>
-                </div>
+                <span className="text-xs font-bold text-blue-700 shrink-0 inline-flex items-center gap-1">
+                  {passed ? '再练一次' : '开始练'} <ArrowRight className="w-3.5 h-3.5" />
+                </span>
               </div>
             );
           })}
         </div>
       </section>
 
-      <CertificateModal
-        open={showCertModal}
-        overview={overview}
-        onClose={() => setShowCertModal(false)}
-      />
+      {/* 页面底部低调的选修专项加练条（需要时点，不抢主视线） */}
+      <section className="rounded-2xl bg-white/80 border border-slate-200 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+        <span className="text-xs font-bold text-slate-700">选修专项加练（练完主线再刷）：</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onStartHsQuiz}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-blue-50 text-slate-800 hover:text-blue-800 text-xs font-semibold transition-colors"
+          >
+            <BrainCircuit className="w-3.5 h-3.5 text-blue-700" /> HS 归类快训 (5题)
+          </button>
+          <button
+            type="button"
+            onClick={onStartCrisisDrill}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-blue-50 text-slate-800 hover:text-blue-800 text-xs font-semibold transition-colors"
+          >
+            <ShieldAlert className="w-3.5 h-3.5 text-amber-700" /> 口岸突发应急 (10题)
+          </button>
+          <button
+            type="button"
+            onClick={() => onStartRandomDrill()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-blue-50 text-slate-800 hover:text-blue-800 text-xs font-semibold transition-colors"
+          >
+            <Zap className="w-3.5 h-3.5 text-amber-600" /> 随机错单找茬
+          </button>
+        </div>
+      </section>
 
       <AiLessonGeneratorModal
         open={showAiGenModal}
@@ -331,7 +273,7 @@ export const LearningMap: React.FC<LearningMapProps> = ({
           setShowAiGenModal(false);
           onNotify(
             mode === 'live_ai'
-              ? `DeepSeek 已为你量身定制实战单：${lesson.title}`
+              ? `DeepSeek 已为你定制实战单：${lesson.title}`
               : `已为你生成行业定制实战单：${lesson.title}`,
             'success'
           );

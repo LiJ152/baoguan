@@ -109,6 +109,7 @@ export const TrainingLab: React.FC<TrainingLabProps> = ({
   const [report, setReport] = useState<GradingReport | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [checkedDocs, setCheckedDocs] = useState<Record<string, boolean>>({});
+  const [attachedDocsOpen, setAttachedDocsOpen] = useState(false);
   const [aiSpecLoadingIdx, setAiSpecLoadingIdx] = useState<number | null>(null);
 
   // 分步交互状态
@@ -505,23 +506,14 @@ export const TrainingLab: React.FC<TrainingLabProps> = ({
         <div className="flex items-center gap-2">
           <span
             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-mono text-xs font-bold"
-            title="本次实操制单计时，交卷后自动生成效率评价"
+            title="本次实操制单计时"
           >
             <Clock className="w-3.5 h-3.5 text-[#0f294a]" />
             {formattedClock}
           </span>
-          <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 px-2.5 py-1.5 rounded-lg hover:bg-slate-100 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={showTooltips}
-              onChange={(e) => setShowTooltips(e.target.checked)}
-              className="rounded border-slate-300 text-blue-600"
-            />
-            显示口诀「?」
-          </label>
           <button
             onClick={() => setShowDraftModal(true)}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-lg"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-lg"
           >
             <Printer className="w-3.5 h-3.5" /> 草单
           </button>
@@ -1265,60 +1257,70 @@ export const TrainingLab: React.FC<TrainingLabProps> = ({
                   </div>
                 ))}
 
-                {/* 真实单一窗口申报必查：随附单证清单核对 */}
-                <div className="rounded-2xl border border-slate-200 bg-white card-elevated p-5 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                {/* 真实单一窗口申报必查：随附单证清单核对（默认折叠保持页面清爽，点击展开核对） */}
+                <div className="rounded-2xl border border-slate-200 bg-white card-elevated overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setAttachedDocsOpen((v) => !v)}
+                    className="w-full px-5 py-3.5 flex items-center justify-between gap-2 text-left hover:bg-slate-50 transition-colors"
+                  >
                     <div className="flex items-center gap-2">
-                      <FileCheck2 className="w-4 h-4 text-blue-700" />
-                      <h3 className="text-sm font-bold text-slate-900">
-                        随附单证核对清单（真实单一窗口上传必查）
-                      </h3>
+                      <FileCheck2 className="w-4 h-4 text-blue-700 shrink-0" />
+                      <span className="text-sm font-bold text-slate-900">
+                        随附单证核对清单（本单共 {attachedDocs.length} 项）
+                      </span>
                     </div>
-                    <span className="text-xs font-bold text-slate-700 font-mono">
-                      已核对 {checkedDocCount} / {attachedDocs.length}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {attachedDocs.map((doc) => {
-                      const checked = Boolean(checkedDocs[doc.code]);
-                      return (
-                        <label
-                          key={doc.code}
-                          className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-colors ${
-                            checked
-                              ? 'bg-emerald-50/70 border-emerald-300'
-                              : doc.required === 'conditional'
-                                ? 'bg-amber-50/60 border-amber-200 hover:bg-amber-50'
-                                : 'bg-slate-50 border-slate-200 hover:bg-slate-100/70'
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={(e) =>
-                              setCheckedDocs((prev) => ({ ...prev, [doc.code]: e.target.checked }))
-                            }
-                            className="mt-1 rounded border-slate-300 text-emerald-600"
-                          />
-                          <div className="min-w-0 space-y-0.5">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="text-xs font-bold text-slate-900">{doc.name}</span>
-                              <span
-                                className={`px-1.5 py-0.5 rounded text-xs font-bold ${
-                                  doc.required === 'mandatory'
-                                    ? 'bg-blue-100 text-blue-800'
-                                    : 'bg-amber-200 text-amber-950'
-                                }`}
-                              >
-                                {doc.required === 'mandatory' ? '基础必传' : '本单重点'}
-                              </span>
+                    <div className="flex items-center gap-2 text-xs font-bold text-slate-700">
+                      <span className="font-mono">
+                        已核对 {checkedDocCount} / {attachedDocs.length}
+                      </span>
+                      {attachedDocsOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                    </div>
+                  </button>
+
+                  {attachedDocsOpen && (
+                    <div className="px-5 pb-5 pt-1 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {attachedDocs.map((doc) => {
+                        const checked = Boolean(checkedDocs[doc.code]);
+                        return (
+                          <label
+                            key={doc.code}
+                            className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-colors ${
+                              checked
+                                ? 'bg-emerald-50/70 border-emerald-300'
+                                : doc.required === 'conditional'
+                                  ? 'bg-amber-50/60 border-amber-200 hover:bg-amber-50'
+                                  : 'bg-slate-50 border-slate-200 hover:bg-slate-100/70'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) =>
+                                setCheckedDocs((prev) => ({ ...prev, [doc.code]: e.target.checked }))
+                              }
+                              className="mt-1 rounded border-slate-300 text-emerald-600"
+                            />
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-xs font-bold text-slate-900">{doc.name}</span>
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-xs font-bold ${
+                                    doc.required === 'mandatory'
+                                      ? 'bg-blue-100 text-blue-800'
+                                      : 'bg-amber-200 text-amber-950'
+                                  }`}
+                                >
+                                  {doc.required === 'mandatory' ? '基础必传' : '本单重点'}
+                                </span>
+                              </div>
+                              <p className="text-xs text-slate-700 leading-snug">{doc.reason}</p>
                             </div>
-                            <p className="text-xs text-slate-700 leading-snug">{doc.reason}</p>
-                          </div>
-                        </label>
-                      );
-                    })}
-                  </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
             )}
