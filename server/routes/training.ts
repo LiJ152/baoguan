@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { Declaration } from '../../shared/types/index.js';
+import { Declaration, DeclarationDirection } from '../../shared/types/index.js';
 import {
   HsQuizAnswerSubmission,
   HsQuizTopic,
@@ -11,9 +11,11 @@ import { generateRandomDrill } from '../../shared/training/faultInjector.js';
 import { buildCustomsReceipt } from '../../shared/training/customsReceipt.js';
 import { pickHsQuizQuestions } from '../../shared/training/hsQuizBank.js';
 import {
+  exportLearningArchive,
   getLessonProgress,
   getSettings,
   getTrainingOverview,
+  importLearningArchive,
   listMistakes,
   listWrongHsQuizQuestionIds,
   recordHsQuizSubmission,
@@ -22,7 +24,12 @@ import {
   saveLessonDraft,
   toggleMistakeMastered,
 } from '../db/database.js';
-import { askCustomsMentor, reviewSubmissionWithAi } from '../services/ai/aiService.js';
+import {
+  askCustomsMentor,
+  generateCustomLessonWithAi,
+  reviewSubmissionWithAi,
+  suggestSpecModelWithAi,
+} from '../services/ai/aiService.js';
 
 export const trainingRouter = Router();
 
@@ -183,5 +190,72 @@ trainingRouter.post('/mentor/review', async (req, res) => {
     res.json(result);
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : '生成复盘点评失败' });
+  }
+});
+
+// 10. DeepSeek 无限行业定制实战出题官
+trainingRouter.post('/ai-lesson', async (req, res) => {
+  try {
+    const industryPrompt = String(req.body?.industryPrompt || '').trim();
+    const direction: DeclarationDirection = req.body?.direction === 'export' ? 'export' : 'import';
+    const rawDiff = Number(req.body?.difficulty) || 2;
+    const difficulty: 1 | 2 | 3 = rawDiff === 1 ? 1 : rawDiff === 3 ? 3 : 2;
+    const settings = getSettings();
+    const { mode, lesson } = await generateCustomLessonWithAi(settings.ai, {
+      industryPrompt: industryPrompt || '汽车精密零部件',
+      direction,
+      difficulty,
+    });
+    activeRandomDrills.set(lesson.id, lesson);
+    if (activeRandomDrills.size > 40) {
+      const firstKey = activeRandomDrills.keys().next().value;
+      if (firstKey) activeRandomDrills.delete(firstKey);
+    }
+    res.json({ mode, lesson, declaration: lesson.initialDeclaration });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'AI 生成实战单失败' });
+  }
+});
+
+// 11. DeepSeek 规范申报要素智能拟稿助手
+trainingRouter.post('/ai-spec-helper', async (req, res) => {
+  try {
+    const settings = getSettings();
+    const result = await suggestSpecModelWithAi(settings.ai, {
+      direction: req.body?.direction === 'export' ? 'export' : 'import',
+      itemName: String(req.body?.itemName || ''),
+      enName: req.body?.enName ? String(req.body.enName) : undefined,
+      hsCode: req.body?.hsCode ? String(req.body.hsCode) : undefined,
+      currentSpec: req.body?.currentSpec ? String(req.body.currentSpec) : undefined,
+      templateElements: Array.isArray(req.body?.templateElements) ? req.body.templateElements : undefined,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'AI 拟定申报要素失败' });
+  }
+});
+
+// 12. 跨电脑脱敏学习存档导出 & 导入（绝不含 API Key）
+trainingRouter.get('/archive/export', (_req, res) => {
+  const archive = exportLearningArchive();
+  const dateStr = new Date().toISOString().slice(0, 10);
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader(
+    'Content-Disposition',
+    `attachment; filename*=UTF-8''${encodeURIComponent(`通关学院_学习存档_${dateStr}.json`)}`
+  );
+  res.send(JSON.stringify(archive, null, 2));
+});
+
+trainingRouter.post('/archive/import', (req, res) => {
+  try {
+    const archive = req.body;
+    if (!archive || typeof archive !== 'object') {
+      return res.status(400).json({ error: '无效的存档文件格式' });
+    }
+    const summary = importLearningArchive(archive);
+    res.json({ ok: true, summary, overview: getTrainingOverview() });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : '导入学习存档失败' });
   }
 });

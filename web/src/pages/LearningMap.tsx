@@ -9,17 +9,25 @@ import {
   BookOpenCheck,
   AlertCircle,
   BrainCircuit,
+  Sparkles,
+  ShieldAlert,
+  Flame,
 } from 'lucide-react';
-import { TrainingOverview } from '@shared/types/training.js';
+import { Declaration } from '@shared/types/index.js';
+import { TrainingLesson, TrainingOverview } from '@shared/types/training.js';
 import { api } from '../api';
 import { AbilityRadarCard } from '../components/AbilityRadarCard';
 import { CertificateModal } from '../components/CertificateModal';
+import { AiLessonGeneratorModal } from '../components/AiLessonGeneratorModal';
+import { KnowledgeSubTab } from './KnowledgeGuide';
 
 interface LearningMapProps {
   onStartLesson: (lessonId: string) => void;
+  onStartCustomLesson: (lesson: TrainingLesson, declaration: Declaration) => void;
   onStartRandomDrill: (focusCategory?: string) => void;
   onStartHsQuiz: () => void;
-  onOpenKnowledge: (tab?: 'guide' | 'mistakes') => void;
+  onStartCrisisDrill: () => void;
+  onOpenKnowledge: (tab?: KnowledgeSubTab) => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
@@ -33,8 +41,10 @@ type LessonFilter = 'all' | 'todo' | 'guided' | 'challenge';
 
 export const LearningMap: React.FC<LearningMapProps> = ({
   onStartLesson,
+  onStartCustomLesson,
   onStartRandomDrill,
   onStartHsQuiz,
+  onStartCrisisDrill,
   onOpenKnowledge,
   onNotify,
 }) => {
@@ -42,6 +52,7 @@ export const LearningMap: React.FC<LearningMapProps> = ({
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<LessonFilter>('all');
   const [showCertModal, setShowCertModal] = useState(false);
+  const [showAiGenModal, setShowAiGenModal] = useState(false);
 
   useEffect(() => {
     setLoading(true);
@@ -77,9 +88,17 @@ export const LearningMap: React.FC<LearningMapProps> = ({
 
         <div className="relative flex flex-wrap items-center justify-between gap-6">
           <div className="space-y-3 max-w-xl">
-            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-300 bg-amber-400/15 border border-amber-300/30 px-3 py-1 rounded-full">
-              <Award className="w-3.5 h-3.5" />
-              Lv.{overview.rankLevel} {overview.rankTitle}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-300 bg-amber-400/15 border border-amber-300/30 px-3 py-1 rounded-full">
+                <Award className="w-3.5 h-3.5" />
+                Lv.{overview.rankLevel} {overview.rankTitle}
+              </div>
+              <div className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-200 bg-emerald-400/15 border border-emerald-300/30 px-3 py-1 rounded-full">
+                <Flame className="w-3.5 h-3.5 text-amber-300" />
+                {overview.studyStreakDays && overview.studyStreakDays > 0
+                  ? `连续实操 ${overview.studyStreakDays} 天`
+                  : '今日开启打卡'}
+              </div>
             </div>
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">
               报关新手过渡实训营
@@ -120,15 +139,29 @@ export const LearningMap: React.FC<LearningMapProps> = ({
 
             <div className="grid grid-cols-2 gap-2">
               <button
+                onClick={() => setShowAiGenModal(true)}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-blue-500/30 hover:bg-blue-500/45 text-white border border-blue-300/35 font-semibold text-xs transition-colors"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                AI 定制单
+              </button>
+              <button
                 onClick={onStartHsQuiz}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/20 font-semibold text-xs transition-colors"
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/20 font-semibold text-xs transition-colors"
               >
                 <BrainCircuit className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                 HS 归类快训
               </button>
               <button
+                onClick={onStartCrisisDrill}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white/12 hover:bg-white/22 text-white border border-white/20 font-semibold text-xs transition-colors"
+              >
+                <ShieldAlert className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                口岸应急
+              </button>
+              <button
                 onClick={() => onStartRandomDrill()}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-white/12 hover:bg-white/22 text-white border border-white/20 font-semibold text-xs transition-colors"
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white/12 hover:bg-white/22 text-white border border-white/20 font-semibold text-xs transition-colors"
               >
                 <Zap className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                 随机找茬
@@ -147,10 +180,10 @@ export const LearningMap: React.FC<LearningMapProps> = ({
                 错题本 <strong className="font-mono text-white">{overview.unmasteredMistakes}</strong>
               </button>
               <button
-                onClick={() => onOpenKnowledge('guide')}
+                onClick={() => onOpenKnowledge('flow')}
                 className="hover:text-white inline-flex items-center gap-1 transition-colors"
               >
-                <BookOpenCheck className="w-3.5 h-3.5" /> 速查
+                <BookOpenCheck className="w-3.5 h-3.5" /> 全景课
               </button>
             </div>
           </div>
@@ -289,6 +322,22 @@ export const LearningMap: React.FC<LearningMapProps> = ({
         open={showCertModal}
         overview={overview}
         onClose={() => setShowCertModal(false)}
+      />
+
+      <AiLessonGeneratorModal
+        open={showAiGenModal}
+        onClose={() => setShowAiGenModal(false)}
+        onGenerated={(lesson, declaration, mode) => {
+          setShowAiGenModal(false);
+          onNotify(
+            mode === 'live_ai'
+              ? `DeepSeek 已为你量身定制实战单：${lesson.title}`
+              : `已为你生成行业定制实战单：${lesson.title}`,
+            'success'
+          );
+          onStartCustomLesson(lesson, declaration);
+        }}
+        onNotify={onNotify}
       />
     </div>
   );

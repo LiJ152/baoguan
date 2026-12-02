@@ -8,11 +8,12 @@ import {
   AlertCircle,
   Info,
 } from 'lucide-react';
-import { AppSettings, DeclarationDirection, HsLibraryEntry } from '@shared/types/index.js';
+import { AppSettings, Declaration, DeclarationDirection, HsLibraryEntry } from '@shared/types/index.js';
+import { TrainingLesson } from '@shared/types/training.js';
 import { api } from './api';
 import { LearningMap } from './pages/LearningMap';
 import { TrainingLab } from './pages/TrainingLab';
-import { KnowledgeGuide } from './pages/KnowledgeGuide';
+import { KnowledgeGuide, KnowledgeSubTab } from './pages/KnowledgeGuide';
 import { Dashboard } from './pages/Dashboard';
 import { Workspace } from './pages/Workspace';
 import { HsAssistant } from './pages/HsAssistant';
@@ -20,12 +21,15 @@ import { TaxCalculator } from './pages/TaxCalculator';
 import { Settings } from './pages/Settings';
 import { MentorDrawer } from './components/MentorDrawer';
 import { HsQuizLab } from './components/HsQuizLab';
+import { CrisisDrillLab } from './components/CrisisDrillLab';
 
 type NavTab =
   | 'map'
   | 'training'
+  | 'custom_lesson'
   | 'random_drill'
   | 'hs_quiz'
+  | 'crisis_drill'
   | 'knowledge'
   | 'tools'
   | 'free_workspace'
@@ -43,9 +47,13 @@ export const App: React.FC = () => {
   const [tab, setTab] = useState<NavTab>('map');
   const [toolSubTab, setToolSubTab] = useState<ToolSubTab>('hs');
   const [activeLessonId, setActiveLessonId] = useState<string>('lesson-1');
+  const [customLessonPair, setCustomLessonPair] = useState<{
+    lesson: TrainingLesson;
+    declaration: Declaration;
+  } | null>(null);
   const [drillNonce, setDrillNonce] = useState<number>(1);
   const [drillFocusCategory, setDrillFocusCategory] = useState<string | undefined>(undefined);
-  const [knowledgeSubTab, setKnowledgeSubTab] = useState<'guide' | 'mistakes'>('guide');
+  const [knowledgeSubTab, setKnowledgeSubTab] = useState<KnowledgeSubTab>('flow');
   const [activeDecId, setActiveDecId] = useState<string | null>(null);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [hsLibrary, setHsLibrary] = useState<HsLibraryEntry[]>([]);
@@ -86,8 +94,18 @@ export const App: React.FC = () => {
     refreshHs();
   };
 
+  const handleStartCustomLesson = (lesson: TrainingLesson, declaration: Declaration) => {
+    setCustomLessonPair({ lesson, declaration });
+    setTab('custom_lesson');
+    refreshHs();
+  };
+
   const handleStartHsQuiz = () => {
     setTab('hs_quiz');
+  };
+
+  const handleStartCrisisDrill = () => {
+    setTab('crisis_drill');
   };
 
   const handleOpenFreeWorkspace = (id: string) => {
@@ -128,8 +146,13 @@ export const App: React.FC = () => {
 
           <nav className="flex items-center gap-1.5">
             {[
-              { id: 'map', label: '闯关实训', icon: GraduationCap, activeIds: ['map', 'training', 'random_drill', 'hs_quiz'] },
-              { id: 'knowledge', label: '速查与错题本', icon: BookOpenCheck, activeIds: ['knowledge'] },
+              {
+                id: 'map',
+                label: '闯关实训',
+                icon: GraduationCap,
+                activeIds: ['map', 'training', 'custom_lesson', 'random_drill', 'hs_quiz', 'crisis_drill'],
+              },
+              { id: 'knowledge', label: '全景课与错题本', icon: BookOpenCheck, activeIds: ['knowledge'] },
               { id: 'tools', label: '实用工具', icon: Wrench, activeIds: ['tools', 'free_workspace'] },
             ].map((item) => {
               const Icon = item.icon;
@@ -176,10 +199,12 @@ export const App: React.FC = () => {
         {tab === 'map' && (
           <LearningMap
             onStartLesson={handleStartLesson}
+            onStartCustomLesson={handleStartCustomLesson}
             onStartRandomDrill={handleStartRandomDrill}
             onStartHsQuiz={handleStartHsQuiz}
+            onStartCrisisDrill={handleStartCrisisDrill}
             onOpenKnowledge={(sub) => {
-              setKnowledgeSubTab(sub || 'guide');
+              setKnowledgeSubTab(sub || 'flow');
               setTab('knowledge');
             }}
             onNotify={notify}
@@ -197,10 +222,27 @@ export const App: React.FC = () => {
           />
         )}
 
+        {tab === 'crisis_drill' && (
+          <CrisisDrillLab onBackToMap={() => setTab('map')} onNotify={notify} />
+        )}
+
         {tab === 'training' && (
           <TrainingLab
             key={activeLessonId}
             lessonId={activeLessonId}
+            hsLibrary={hsLibrary}
+            onBackToMap={() => setTab('map')}
+            onGoNextLesson={handleStartLesson}
+            onContextChange={setMentorContext}
+            onNotify={notify}
+          />
+        )}
+
+        {tab === 'custom_lesson' && customLessonPair && (
+          <TrainingLab
+            key={customLessonPair.lesson.id}
+            customLesson={customLessonPair.lesson}
+            customDeclaration={customLessonPair.declaration}
             hsLibrary={hsLibrary}
             onBackToMap={() => setTab('map')}
             onGoNextLesson={handleStartLesson}

@@ -837,6 +837,198 @@ function listRecentSubmissions(limit = 5): RecentSubmissionSummary[] {
   });
 }
 
+function computeStudyStreak(): { studyStreakDays: number; activeStudyDays: number } {
+  const dateSet = new Set<string>();
+  const subDates = db
+    .prepare('SELECT substr(submitted_at, 1, 10) as d FROM training_submissions')
+    .all() as Array<{ d: string }>;
+  const quizDates = db
+    .prepare('SELECT substr(answered_at, 1, 10) as d FROM hs_quiz_attempts')
+    .all() as Array<{ d: string }>;
+
+  for (const r of subDates) if (r.d) dateSet.add(String(r.d));
+  for (const r of quizDates) if (r.d) dateSet.add(String(r.d));
+
+  const activeStudyDays = dateSet.size;
+  if (activeStudyDays === 0) return { studyStreakDays: 0, activeStudyDays: 0 };
+
+  let streak = 0;
+  const cursor = new Date();
+  const fmt = (dt: Date) => dt.toISOString().slice(0, 10);
+  if (!dateSet.has(fmt(cursor))) {
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  while (dateSet.has(fmt(cursor))) {
+    streak += 1;
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  return { studyStreakDays: streak, activeStudyDays };
+}
+
+export interface LearningArchiveExport {
+  version: 1;
+  exportedAt: string;
+  notice: string;
+  trainingProgress: Record<string, unknown>[];
+  trainingSubmissions: Record<string, unknown>[];
+  mistakeBook: Record<string, unknown>[];
+  hsQuizAttempts: Record<string, unknown>[];
+  hsLibrary: HsLibraryEntry[];
+  companyProfiles: AppSettings['companyProfiles'];
+}
+
+/**
+ * 导出跨电脑脱敏学习存档（严格剔除 AI API Key，保护密钥安全）
+ */
+export function exportLearningArchive(): LearningArchiveExport {
+  const settings = getSettings();
+  return {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    notice: '通关学院脱敏学习存档（不含任何 AI API Key，可安全在家里与办公室电脑间迁移）',
+    trainingProgress: db.prepare('SELECT * FROM training_progress').all() as Record<string, unknown>[],
+    trainingSubmissions: db
+      .prepare('SELECT * FROM training_submissions ORDER BY submitted_at DESC LIMIT 200')
+      .all() as Record<string, unknown>[],
+    mistakeBook: db.prepare('SELECT * FROM mistake_book').all() as Record<string, unknown>[],
+    hsQuizAttempts: db
+      .prepare('SELECT * FROM hs_quiz_attempts ORDER BY answered_at DESC LIMIT 300')
+      .all() as Record<string, unknown>[],
+    hsLibrary: searchHsLibrary(''),
+    companyProfiles: settings.companyProfiles || [],
+  };
+}
+
+/**
+ * 安全合并导入学习存档（保留当前电脑已配置的 AI API Key）
+ */
+export function importLearningArchive(archive: Partial<LearningArchiveExport>): {
+  progressCount: number;
+  submissionCount: number;
+  mistakeCount: number;
+  hsCount: number;
+} {
+  let progressCount = 0;
+  let submissionCount = 0;
+  let mistakeCount = 0;
+  let hsCount = 0;
+
+  if (Array.isArray(archive.trainingProgress)) {
+    const stmt = db.prepare(
+      `INSERT INTO training_progress (lesson_id, status, best_score, stars, attempts, draft_payload, last_practiced_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(lesson_id) DO UPDATE SET
+         status = CASE WHEN training_progress.status = 'passed' OR excluded.status = 'passed' THEN 'passed' ELSE excluded.status END,
+         best_score = MAX(training_progress.best_score, excluded.best_score),
+         stars = MAX(training_progress.stars, excluded.stars),
+         attempts = MAX(training_progress.attempts, excluded.attempts),
+         last_practiced_at = COALESCE(excluded.last_practiced_at, training_progress.last_practiced_at)`
+    );
+    for (const r of archive.trainingProgress) {
+      if (!r.lesson_id) continue;
+      stmt.run(
+        String(r.lesson_id),
+        String(r.status || 'in_progress'),
+        Number(r.best_score || 0),
+        Number(r.stars || 0),
+        Number(r.attempts || 0),
+        r.draft_payload ? String(r.draft_payload) : null,
+        r.last_practiced_at ? String(r.last_practiced_at) : null
+      );
+      progressCount += 1;
+    }
+  }
+
+  if (Array.isArray(archive.trainingSubmissions)) {
+    const stmt = db.prepare(
+      `INSERT OR IGNORE INTO training_submissions (id, lesson_id, is_random_drill, score, stars, passed, report_json, submitted_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (const r of archive.trainingSubmissions) {
+      if (!r.id || !r.lesson_id) continue;
+      stmt.run(
+        String(r.id),
+        String(r.lesson_id),
+        Number(r.is_random_drill || 0),
+        Number(r.score || 0),
+        Number(r.stars || 0),
+        Number(r.passed || 0),
+        String(r.report_json || '{}'),
+        String(r.submitted_at || new Date().toISOString())
+      );
+      submissionCount += 1;
+    }
+  }
+
+  if (Array.isArray(archive.mistakeBook)) {
+    const stmt = db.prepare(
+      `INSERT INTO mistake_book (id, rule_code, lesson_id, lesson_title, category, title, detail, suggestion, wrong_count, mastered, last_wrong_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         wrong_count = MAX(mistake_book.wrong_count, excluded.wrong_count),
+         mastered = excluded.mastered,
+         last_wrong_at = excluded.last_wrong_at`
+    );
+    for (const r of archive.mistakeBook) {
+      if (!r.id || !r.title) continue;
+      stmt.run(
+        String(r.id),
+        String(r.rule_code || ''),
+        String(r.lesson_id || ''),
+        String(r.lesson_title || ''),
+        String(r.category || ''),
+        String(r.title || ''),
+        String(r.detail || ''),
+        String(r.suggestion || ''),
+        Number(r.wrong_count || 1),
+        Number(r.mastered || 0),
+        String(r.last_wrong_at || new Date().toISOString())
+      );
+      mistakeCount += 1;
+    }
+  }
+
+  if (Array.isArray(archive.hsQuizAttempts)) {
+    const stmt = db.prepare(
+      `INSERT OR IGNORE INTO hs_quiz_attempts (id, question_id, topic, selected_hs, correct_hs, is_correct, answered_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (const r of archive.hsQuizAttempts) {
+      if (!r.id || !r.question_id) continue;
+      stmt.run(
+        String(r.id),
+        String(r.question_id),
+        String(r.topic || 'all'),
+        String(r.selected_hs || ''),
+        String(r.correct_hs || ''),
+        Number(r.is_correct || 0),
+        String(r.answered_at || new Date().toISOString())
+      );
+    }
+  }
+
+  if (Array.isArray(archive.hsLibrary)) {
+    for (const entry of archive.hsLibrary) {
+      if (entry?.hsCode && entry?.name) {
+        upsertHsEntry(entry);
+        hsCount += 1;
+      }
+    }
+  }
+
+  if (Array.isArray(archive.companyProfiles) && archive.companyProfiles.length > 0) {
+    const current = getSettings();
+    const existingIds = new Set(current.companyProfiles.map((c) => c.id));
+    const merged = [
+      ...current.companyProfiles,
+      ...archive.companyProfiles.filter((c) => c && c.id && !existingIds.has(c.id)),
+    ];
+    saveSettings({ ...current, companyProfiles: merged });
+  }
+
+  return { progressCount, submissionCount, mistakeCount, hsCount };
+}
+
 export function getTrainingOverview(): TrainingOverview {
   const lessons = TRAINING_LESSONS.map((lesson) => ({
     id: lesson.id,
@@ -881,6 +1073,8 @@ export function getTrainingOverview(): TrainingOverview {
     nextRankTip = `再通关 ${4 - passedCount} 关即可晋升「审单能手」`;
   }
 
+  const { studyStreakDays, activeStudyDays } = computeStudyStreak();
+
   return {
     rankTitle,
     rankLevel,
@@ -890,6 +1084,8 @@ export function getTrainingOverview(): TrainingOverview {
     averageScore: Math.round(Number(subStats.avg_score || 0)),
     totalSubmissions: Number(subStats.cnt || 0),
     unmasteredMistakes: Number(unmasteredRow.cnt || 0),
+    studyStreakDays,
+    activeStudyDays,
     abilityRadar: computeAbilityRadar(),
     recentSubmissions: listRecentSubmissions(5),
     lessons,

@@ -267,6 +267,8 @@ export interface TrainingOverview {
   averageScore: number;
   totalSubmissions: number;
   unmasteredMistakes: number;
+  studyStreakDays?: number;
+  activeStudyDays?: number;
   abilityRadar?: AbilityRadar;
   recentSubmissions?: RecentSubmissionSummary[];
   lessons: Array<{

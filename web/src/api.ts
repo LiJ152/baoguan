@@ -313,4 +313,63 @@ export const api = {
       body: JSON.stringify(payload),
     });
   },
+
+  generateAiLesson(payload: {
+    industryPrompt: string;
+    direction: DeclarationDirection;
+    difficulty: 1 | 2 | 3;
+  }) {
+    return request<{ mode: 'live_ai' | 'local_fallback'; lesson: TrainingLesson; declaration: Declaration }>(
+      '/api/training/ai-lesson',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  suggestSpecModel(payload: {
+    direction: DeclarationDirection;
+    itemName: string;
+    enName?: string;
+    hsCode?: string;
+    currentSpec?: string;
+    templateElements?: string[];
+  }) {
+    return request<{ mode: 'live_ai' | 'local_fallback'; specModel: string; explanation: string }>(
+      '/api/training/ai-spec-helper',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  async downloadLearningArchive() {
+    const res = await fetch('/api/training/archive/export');
+    if (!res.ok) throw new Error('导出学习存档失败');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `通关学院_学习存档_${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+
+  importLearningArchive(archive: unknown) {
+    return request<{
+      ok: boolean;
+      summary: { progressCount: number; submissionCount: number; mistakeCount: number; hsCount: number };
+      overview: TrainingOverview;
+    }>('/api/training/archive/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(archive),
+    });
+  },
 };

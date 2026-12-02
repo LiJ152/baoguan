@@ -5,7 +5,9 @@ import {
   Declaration,
   DeclarationDirection,
   DeclarationItem,
+  Incoterm,
 } from '../../../shared/types/index.js';
+import { TrainingLesson } from '../../../shared/types/training.js';
 import { ParsedFileContent } from '../parser/fileParser.js';
 
 export interface AiHsSuggestion {
@@ -573,4 +575,463 @@ export async function reviewSubmissionWithAi(
   const userText = `关卡：${lessonTitle}\n得分：${score} 分\n未通过考点：${failedTitles.join('；') || '无'}\n未消除红灯规则：${auditErrorTitles.join('；') || '无'}`;
   const rawText = await callConfiguredLlm(ai, { systemPrompt, userText });
   return { mode: 'live_ai', comment: rawText.trim() };
+}
+
+interface CustomLessonSeed {
+  title: string;
+  briefing: string;
+  domesticCompany: string;
+  overseasCompany: string;
+  partnerCountry: string;
+  portName: string;
+  transportMode: '水路运输' | '航空运输';
+  incoterm: Incoterm;
+  currency: 'USD' | 'EUR' | 'JPY';
+  blNo: string;
+  invoiceNo: string;
+  packages: number;
+  packageType: string;
+  grossWeight: number;
+  netWeight: number;
+  freight: number;
+  insurance: number;
+  insuranceMark: '1' | '3';
+  hsCode: string;
+  itemName: string;
+  itemEnName: string;
+  specModel: string;
+  qty: number;
+  unit: string;
+  unitPrice: number;
+  mfnDutyRate: number;
+  vatRate: number;
+  consumptionTaxRate?: number;
+  regulatoryConditions?: string;
+  remarkKeyword?: string;
+  remarkFull?: string;
+  hints: string[];
+}
+
+function assembleLessonFromSeed(
+  seed: CustomLessonSeed,
+  direction: DeclarationDirection,
+  difficulty: 1 | 2 | 3,
+  mode: 'live_ai' | 'local_fallback'
+): TrainingLesson {
+  const id = `ai-lesson-${Date.now()}`;
+  const today = new Date().toISOString().slice(0, 10);
+  const totalPrice = Number((seed.qty * seed.unitPrice).toFixed(2));
+  const rateMap: Record<string, number> = { USD: 7.185, EUR: 7.762, JPY: 0.0475 };
+  const exchangeRate = rateMap[seed.currency] || 7.185;
+  const cleanHs = /^\d{10}$/.test(String(seed.hsCode).replace(/\s+/g, ''))
+    ? String(seed.hsCode).replace(/\s+/g, '')
+    : '8501520000';
+
+  const isImport = direction === 'import';
+  const seller = isImport ? seed.overseasCompany : seed.domesticCompany;
+  const buyer = isImport ? seed.domesticCompany : seed.overseasCompany;
+
+  const expectedFreight = isImport && (seed.incoterm === 'CIF' || seed.incoterm === 'CFR') ? 0 : seed.freight;
+  const initialFreight = isImport && seed.incoterm === 'FOB' ? 0 : isImport && seed.incoterm === 'CIF' ? 680 : 0;
+
+  const initialDeclaration: Declaration = {
+    id: `${id}-dec`,
+    internalNo: `AI-${String(Math.floor(1000 + Math.random() * 9000))}`,
+    direction,
+    status: 'draft',
+    entryPort: seed.transportMode === '航空运输' ? '2233 浦东机场海关' : '2200 上海海关',
+    declarePort: seed.transportMode === '航空运输' ? '2233 浦东机场海关' : '2225 外港海关',
+    importExportDate: today,
+    declareDate: today,
+    domesticConsignee: seed.domesticCompany,
+    domesticCreditCode: '91310115MA1K99812X',
+    overseasConsignor: difficulty >= 2 ? seed.overseasCompany : '',
+    consumptionUnit: seed.domesticCompany,
+    transportMode: seed.transportMode,
+    vesselName: seed.transportMode === '航空运输' ? 'CA1082 / 202612' : 'COSCO FAITH / 088E',
+    blNo: '', // 必考：待补提运单号
+    tradeMode: '一般贸易',
+    levyNature: '一般征税',
+    contractNo: seed.invoiceNo,
+    tradeCountry: seed.partnerCountry,
+    originOrDestCountry: seed.partnerCountry,
+    portOfLoadingOrDest: seed.portName,
+    incoterm: seed.incoterm,
+    currency: seed.currency,
+    exchangeRate,
+    packages: seed.packages,
+    packageType: seed.packageType,
+    grossWeight: 0, // 必考：待填毛重
+    netWeight: Number((seed.netWeight * 0.8).toFixed(2)), // 埋坑：净重与明细不一致
+    freight: initialFreight,
+    freightCurrency: seed.currency,
+    freightMark: '3',
+    insurance: seed.insuranceMark === '1' ? 0.3 : seed.insurance,
+    insuranceCurrency: seed.currency,
+    insuranceMark: seed.insuranceMark,
+    otherFee: 0,
+    otherFeeCurrency: seed.currency,
+    otherFeeMark: '3',
+    containerNo: seed.transportMode === '航空运输' ? '' : 'CSNU8810294 (20GP)',
+    marksAndRemarks: seed.remarkKeyword ? 'N/M' : 'N/M',
+    specialRelationshipConfirm: false,
+    priceImpactConfirm: false,
+    royaltyConfirm: false,
+    items: [
+      {
+        id: `${id}-item-1`,
+        itemNo: 1,
+        hsCode: difficulty >= 2 ? cleanHs.slice(0, 8) : '', // 埋坑或留空
+        name: seed.itemName,
+        enName: seed.itemEnName,
+        specModel: seed.specModel,
+        qty: seed.qty,
+        unit: seed.unit,
+        legalQty1: seed.qty,
+        legalUnit1: seed.unit,
+        unitPrice: seed.unitPrice,
+        totalPrice,
+        currency: seed.currency,
+        netWeight: seed.netWeight,
+        originCountry: isImport ? seed.partnerCountry : '中国',
+        destinationCountry: isImport ? '中国' : seed.partnerCountry,
+        dutyMode: '照章征税',
+        mfnDutyRate: seed.mfnDutyRate,
+        vatRate: seed.vatRate || 13,
+        consumptionTaxRate: seed.consumptionTaxRate || 0,
+        consumptionTaxMode: (seed.consumptionTaxRate || 0) > 0 ? 'ad_valorem' : 'none',
+        regulatoryConditions: seed.regulatoryConditions || '',
+      },
+    ],
+    attachments: [],
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+
+  const checkpoints: TrainingLesson['checkpoints'] = [
+    {
+      id: `${id}-cp-bl`,
+      title: `准确补齐提运单号（${seed.blNo}）`,
+      category: '单证一致',
+      weight: 20,
+      fieldPath: 'header.blNo',
+      ruleType: 'exact_text',
+      expectedValue: seed.blNo,
+      explanation: `提运单号必须与右侧运单完全一致：${seed.blNo}。`,
+      consequence: '提运单号缺失或错位将导致舱单比对失败直接退单。',
+    },
+    {
+      id: `${id}-cp-gw`,
+      title: `对照单据填准总毛重（${seed.grossWeight} KG）`,
+      category: '权重校验',
+      weight: 20,
+      fieldPath: 'header.grossWeight',
+      ruleType: 'number_close',
+      expectedValue: seed.grossWeight,
+      tolerance: 0.5,
+      explanation: `运单标明总毛重为 ${seed.grossWeight} KG，且须大于等于总净重 ${seed.netWeight} KG。`,
+      consequence: '毛重缺失或小于净重会触发严重逻辑红灯退单。',
+    },
+    {
+      id: `${id}-cp-nw`,
+      title: `同步表头总净重与明细净重一致（${seed.netWeight} KG）`,
+      category: '权重校验',
+      weight: 20,
+      fieldPath: 'header.netWeight',
+      ruleType: 'number_close',
+      expectedValue: seed.netWeight,
+      tolerance: 0.5,
+      explanation: `表头净重必须等于商品明细净重之和（${seed.netWeight} KG）。`,
+      consequence: '表头净重与表体净重之和不平直接退单。',
+    },
+    {
+      id: `${id}-cp-freight`,
+      title:
+        expectedFreight === 0
+          ? `${seed.incoterm} 进口货价已含运费，运费栏应清零为 0`
+          : `补填 ${seed.incoterm} 国际运费（${expectedFreight} ${seed.currency}）`,
+      category: '成交运保',
+      weight: 20,
+      fieldPath: 'header.freight',
+      ruleType: 'number_close',
+      expectedValue: expectedFreight,
+      tolerance: 1,
+      explanation:
+        expectedFreight === 0
+          ? `${seed.incoterm} 成交价已含国际运费，进口报关不可重复填报运费。`
+          : `${seed.incoterm} 条款需如实申报国际运费 ${expectedFreight} ${seed.currency}。`,
+      consequence: '运保费多填会导致多缴税，漏填构成少报完税价格风险。',
+    },
+    {
+      id: `${id}-cp-hs`,
+      title: `补全准确 10 位 HS 编码（${cleanHs}）`,
+      category: '规范申报',
+      weight: 20,
+      fieldPath: 'item.0.hsCode',
+      ruleType: 'hs_exact',
+      expectedValue: cleanHs,
+      explanation: `${seed.itemName} 完整 10 位中国海关编码为 ${cleanHs}。`,
+      consequence: '编码位数不足或归类错误会导致退单、错税或改单。',
+    },
+  ];
+
+  return {
+    id,
+    order: 98,
+    title: `${mode === 'live_ai' ? '✨ AI 定制' : '📦 行业定制'}：${seed.title}`,
+    subtitle: `${isImport ? '进口' : '出口'} · ${seed.incoterm} · ${seed.itemName}（DeepSeek 动态定制实战单）`,
+    difficulty,
+    estimatedMinutes: 5,
+    mode: difficulty === 3 ? 'exam' : 'guided',
+    tags: ['AI定制单', isImport ? '进口实战' : '出口实战', seed.incoterm],
+    briefing: seed.briefing,
+    objectives: [
+      '对照定制英文商业发票与运单，补齐提运单号、毛净重与运保费',
+      `准确填报「${seed.itemName}」10 位 HS 编码并核查随附单证清单`,
+    ],
+    hints: seed.hints.length > 0 ? seed.hints : [`提运单号为 ${seed.blNo}，毛重 ${seed.grossWeight} KG，净重 ${seed.netWeight} KG，HS 编码 ${cleanHs}`],
+    documents: [
+      {
+        id: `${id}-inv`,
+        docType: 'commercial_invoice',
+        title: '商业发票 (COMMERCIAL INVOICE)',
+        docNo: seed.invoiceNo,
+        date: today,
+        sellerOrShipper: seller,
+        buyerOrConsignee: buyer,
+        highlights: [
+          { label: '合同/发票号', value: seed.invoiceNo, emphasis: true },
+          { label: '价格条款 (Incoterm)', value: `${seed.incoterm} ${seed.portName.toUpperCase()}`, emphasis: true },
+          { label: '结算币制', value: seed.currency, emphasis: true },
+          { label: '参考 10 位 HS 编码', value: `${cleanHs}（${seed.itemName}）`, emphasis: true },
+        ],
+        items: [
+          {
+            lineNo: 1,
+            description: `${seed.itemEnName} (${seed.itemName})`,
+            qty: `${seed.qty} ${seed.unit}`,
+            unitPrice: `${seed.currency} ${seed.unitPrice.toFixed(2)}`,
+            amount: `${seed.currency} ${totalPrice.toLocaleString('en-US', { minimumFractionDigits: 2 })}`,
+            netWeight: `${seed.netWeight} KG`,
+            origin: isImport ? seed.partnerCountry : 'CHINA (中国)',
+          },
+        ],
+        summaryLines: [
+          { label: `TOTAL ${seed.incoterm} AMOUNT`, value: `${seed.currency} ${totalPrice.toLocaleString('en-US', { minimumFractionDigits: 2 })}`, emphasis: true },
+          { label: 'TOTAL PACKAGES', value: `${seed.packages} (${seed.packageType})` },
+        ],
+        footerNote: seed.remarkFull || undefined,
+      },
+      {
+        id: `${id}-bl`,
+        docType: 'bill_of_lading',
+        title: seed.transportMode === '航空运输' ? '航空运单 (AIR WAYBILL)' : '海运提单 (BILL OF LADING)',
+        docNo: seed.blNo,
+        date: today,
+        sellerOrShipper: seller,
+        buyerOrConsignee: buyer,
+        highlights: [
+          {
+            label: seed.transportMode === '航空运输' ? '空运主单号 (AWB No.)' : '提运单号 (B/L No.)',
+            value: seed.blNo,
+            emphasis: true,
+          },
+          { label: isImport ? '装货港 / 启运国' : '指运港 / 运抵国', value: `${seed.portName} (${seed.partnerCountry})`, emphasis: true },
+          { label: '件数 / 包装', value: `${seed.packages} (${seed.packageType})`, emphasis: true },
+          {
+            label: '国际运费 (FREIGHT)',
+            value:
+              expectedFreight === 0
+                ? 'FREIGHT PREPAID（运费已含，进口填 0）'
+                : `${seed.currency} ${expectedFreight}（需如实申报）`,
+            emphasis: true,
+          },
+        ],
+        summaryLines: [
+          { label: 'GROSS WEIGHT (总毛重)', value: `${seed.grossWeight} KG`, emphasis: true },
+          { label: 'NET WEIGHT (总净重)', value: `${seed.netWeight} KG`, emphasis: true },
+        ],
+      },
+    ],
+    initialDeclaration,
+    checkpoints,
+    passScore: 80,
+    isRandomDrill: true,
+  };
+}
+
+export async function generateCustomLessonWithAi(
+  ai: AiSettings,
+  params: { industryPrompt: string; direction: DeclarationDirection; difficulty: 1 | 2 | 3 }
+): Promise<{ mode: 'live_ai' | 'local_fallback'; lesson: TrainingLesson }> {
+  const promptText = params.industryPrompt.trim() || '汽车精密零部件';
+
+  const fallbackSeed: CustomLessonSeed = {
+    title: `${promptText.slice(0, 16)}专项实操单`,
+    briefing: `这是根据你的行业需求「${promptText}」生成的专属${params.direction === 'import' ? '进口' : '出口'}仿真实操单。请对照左侧单据补齐提运单号、毛净重、运保费与 10 位 HS 编码，并核对底部随附单证清单！`,
+    domesticCompany: '深圳智联国际供应链有限公司',
+    overseasCompany: 'GLOBAL PRECISION TRADING GMBH',
+    partnerCountry: params.direction === 'import' ? '德国' : '美国',
+    portName: params.direction === 'import' ? 'HAMBURG' : 'LOS ANGELES',
+    transportMode: /空运|生鲜|榴莲|芯片|美妆/.test(promptText) ? '航空运输' : '水路运输',
+    incoterm: params.direction === 'import' ? 'FOB' : 'CIF',
+    currency: 'USD',
+    blNo: /空运|生鲜|榴莲|芯片|美妆/.test(promptText) ? '999-66201948' : 'MSCU8841029350',
+    invoiceNo: `INV-AI-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}`,
+    packages: 24,
+    packageType: '纸制或纤维板制盒/箱',
+    grossWeight: 540,
+    netWeight: 480,
+    freight: 1350,
+    insurance: 0.3,
+    insuranceMark: '1',
+    hsCode: /美妆|面霜|化妆/.test(promptText)
+      ? '3304990029'
+      : /耳机|音箱|蓝牙/.test(promptText)
+        ? '8518300000'
+        : /服装|棉|T恤/.test(promptText)
+          ? '6109100021'
+          : '8708999990',
+    itemName: promptText.slice(0, 14),
+    itemEnName: 'Industrial Commercial Goods (Customized Training Item)',
+    specModel: `4:境外品牌(其他)|${params.direction === 'import' ? '3:不适用于进口报关单' : '0:出口货物在最终目的国不享受优惠关税'}|工业/商业用途|标准规格|CUSTOM|MOD-2026`,
+    qty: 400,
+    unit: '件',
+    unitPrice: 45,
+    mfnDutyRate: 6,
+    vatRate: 13,
+    consumptionTaxRate: /美妆|面霜|化妆/.test(promptText) ? 15 : 0,
+    regulatoryConditions: /美妆|面霜|化妆|生鲜|榴莲/.test(promptText) ? 'A' : '',
+    hints: [
+      '点右侧任意输入框，左侧单据会自动翻页高亮对应来源，练习模式可直接点「填入右侧」',
+      '记得核对表头净重必须等于商品净重 480 KG，且 FOB 进口必须补齐运费',
+    ],
+  };
+
+  if (!ai.apiKey?.trim()) {
+    return {
+      mode: 'local_fallback',
+      lesson: assembleLessonFromSeed(fallbackSeed, params.direction, params.difficulty, 'local_fallback'),
+    };
+  }
+
+  try {
+    const systemPrompt = `你是中国海关报关实训出题专家。请根据用户给定的行业/产品场景，设计一票高度逼真的${params.direction === 'import' ? '进口' : '出口'}报关单实训数据，并仅输出严格 JSON（不要任何解释文字），字段如下：
+{
+  "title": "简短关卡标题(12字内)",
+  "briefing": "60~100字真实业务背景说明",
+  "domesticCompany": "中国企业全称",
+  "overseasCompany": "海外英文公司全称",
+  "partnerCountry": "启运国或运抵国中文名(如日本/德国/美国/泰国/韩国)",
+  "portName": "国外港口英文名(如HAMBURG)",
+  "transportMode": "水路运输 或 航空运输",
+  "incoterm": "FOB 或 CIF 或 CFR",
+  "currency": "USD 或 EUR",
+  "blNo": "真实格式的提单号或11位空运单号",
+  "invoiceNo": "发票号",
+  "packages": 整数件数,
+  "packageType": "纸制或纤维板制盒/箱 或 再生木箱/胶合板箱 或 天然木箱",
+  "grossWeight": 大于净重的毛重数字,
+  "netWeight": 净重数字,
+  "freight": 合理国际运费数字(如850或1800),
+  "insurance": 0.3,
+  "insuranceMark": "1",
+  "hsCode": "准确的中国海关10位纯数字HS编码",
+  "itemName": "规范中文品名",
+  "itemEnName": "英文商业品名",
+  "specModel": "用半角竖线|分隔的至少5段规范申报要素(不超过200字节)",
+  "qty": 数量数字,
+  "unit": "件/台/套/千克/瓶之一",
+  "unitPrice": 合理单价数字,
+  "mfnDutyRate": 合理关税率数字(0~20),
+  "vatRate": 13,
+  "consumptionTaxRate": 0,
+  "regulatoryConditions": "如A或空字符串",
+  "remarkFull": "可选合规备注如IPPC或原产地证或品牌说明",
+  "hints": ["提示1", "提示2"]
+}`;
+
+    const raw = await callConfiguredLlm(ai, {
+      systemPrompt,
+      userText: `请围绕以下真实业务需求出一票报关实操训练单：${promptText}（方向：${params.direction === 'import' ? '进口' : '出口'}，难度：${params.difficulty}级）`,
+    });
+
+    const parsed = extractJsonBlock<Partial<CustomLessonSeed>>(raw);
+    const merged: CustomLessonSeed = {
+      ...fallbackSeed,
+      ...parsed,
+      packages: Math.max(1, Number(parsed.packages) || fallbackSeed.packages),
+      netWeight: Math.max(1, Number(parsed.netWeight) || fallbackSeed.netWeight),
+      grossWeight: Math.max(
+        (Number(parsed.netWeight) || fallbackSeed.netWeight) + 10,
+        Number(parsed.grossWeight) || fallbackSeed.grossWeight
+      ),
+      qty: Math.max(1, Number(parsed.qty) || fallbackSeed.qty),
+      unitPrice: Math.max(0.1, Number(parsed.unitPrice) || fallbackSeed.unitPrice),
+      freight: Math.max(0, Number(parsed.freight) || fallbackSeed.freight),
+      incoterm: (['FOB', 'CIF', 'CFR'].includes(String(parsed.incoterm))
+        ? parsed.incoterm
+        : fallbackSeed.incoterm) as Incoterm,
+      currency: (['USD', 'EUR', 'JPY'].includes(String(parsed.currency))
+        ? parsed.currency
+        : 'USD') as 'USD' | 'EUR' | 'JPY',
+      transportMode: parsed.transportMode === '航空运输' ? '航空运输' : '水路运输',
+      hints: Array.isArray(parsed.hints) && parsed.hints.length > 0 ? parsed.hints : fallbackSeed.hints,
+    };
+
+    return {
+      mode: 'live_ai',
+      lesson: assembleLessonFromSeed(merged, params.direction, params.difficulty, 'live_ai'),
+    };
+  } catch {
+    return {
+      mode: 'local_fallback',
+      lesson: assembleLessonFromSeed(fallbackSeed, params.direction, params.difficulty, 'local_fallback'),
+    };
+  }
+}
+
+export async function suggestSpecModelWithAi(
+  ai: AiSettings,
+  payload: {
+    direction: DeclarationDirection;
+    itemName: string;
+    enName?: string;
+    hsCode?: string;
+    currentSpec?: string;
+    templateElements?: string[];
+  }
+): Promise<{ mode: 'live_ai' | 'local_fallback'; specModel: string; explanation: string }> {
+  const pref =
+    payload.direction === 'import'
+      ? '3:不适用于进口报关单'
+      : '0:出口货物在最终目的国不享受优惠关税';
+  const fallbackSpec = `4:境外品牌(其他)|${pref}|工业/商业用途|${payload.itemName || '标准成品'}|详见铭牌型号`;
+
+  if (!ai.apiKey?.trim()) {
+    return {
+      mode: 'local_fallback',
+      specModel: payload.currentSpec?.includes('|') ? payload.currentSpec : fallbackSpec,
+      explanation: '当前未配置 AI API Key，已按中国海关标准要素顺序给出参考框架（品牌类型|享惠情况|用途|材质/原理|品牌|型号）。在设置中配置 DeepSeek 后可按具体商品自动精准拟稿。',
+    };
+  }
+
+  try {
+    const systemPrompt = `你是中国海关规范申报专家。请根据商品信息，输出严格 JSON：
+{"specModel": "用半角竖线|分隔的规范申报要素串(UTF-8严格<=220字节，不含空项||)", "explanation": "60~100字大白话解释每一段为什么这么填"}`;
+    const userText = `方向：${payload.direction === 'import' ? '进口' : '出口'}\n品名：${payload.itemName}\n英文品名：${payload.enName || '无'}\nHS编码：${payload.hsCode || '未知'}\n参考要素项：${(payload.templateElements || []).join(' / ') || '按海关常规要素'}\n当前已填：${payload.currentSpec || '空'}`;
+    const raw = await callConfiguredLlm(ai, { systemPrompt, userText });
+    const parsed = extractJsonBlock<{ specModel?: string; explanation?: string }>(raw);
+    return {
+      mode: 'live_ai',
+      specModel: (parsed.specModel || fallbackSpec).trim(),
+      explanation: (parsed.explanation || '已按中国海关规范申报目录顺序自动拼装，建议结合实物铭牌核对品牌与型号。').trim(),
+    };
+  } catch {
+    return {
+      mode: 'local_fallback',
+      specModel: payload.currentSpec?.includes('|') ? payload.currentSpec : fallbackSpec,
+      explanation: 'AI 接口响应超时，已先提供海关规范申报通用模板供你修改。',
+    };
+  }
 }

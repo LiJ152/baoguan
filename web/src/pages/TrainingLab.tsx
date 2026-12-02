@@ -23,6 +23,7 @@ import {
   Target,
   Calculator,
   Clock,
+  FileCheck2,
 } from 'lucide-react';
 import {
   AuditIssue,
@@ -38,6 +39,7 @@ import { GradingReport, TrainingLesson } from '@shared/types/training.js';
 import { calculateDeclarationTaxes } from '@shared/tax/taxCalculator.js';
 import { runDeclarationAudit } from '@shared/rules/auditEngine.js';
 import { sanitizeValueForField } from '@shared/training/docFieldMatcher.js';
+import { deriveAttachedDocsChecklist } from '@shared/training/learningLibrary.js';
 import { api } from '../api';
 import { SimulatedDocViewer } from '../components/SimulatedDocViewer';
 import { FieldTooltip } from '../components/FieldTooltip';
@@ -49,6 +51,8 @@ interface TrainingLabProps {
   lessonId?: string;
   isRandomDrill?: boolean;
   drillFocusCategory?: string;
+  customLesson?: TrainingLesson;
+  customDeclaration?: Declaration;
   hsLibrary: HsLibraryEntry[];
   onBackToMap: () => void;
   onGoNextLesson: (nextLessonId: string) => void;
@@ -90,6 +94,8 @@ export const TrainingLab: React.FC<TrainingLabProps> = ({
   lessonId,
   isRandomDrill = false,
   drillFocusCategory,
+  customLesson,
+  customDeclaration,
   hsLibrary,
   onBackToMap,
   onGoNextLesson,
@@ -102,6 +108,8 @@ export const TrainingLab: React.FC<TrainingLabProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [report, setReport] = useState<GradingReport | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [checkedDocs, setCheckedDocs] = useState<Record<string, boolean>>({});
+  const [aiSpecLoadingIdx, setAiSpecLoadingIdx] = useState<number | null>(null);
 
   // 分步交互状态
   const [step, setStep] = useState<LabStep>('header');
@@ -132,9 +140,14 @@ export const TrainingLab: React.FC<TrainingLabProps> = ({
     setActiveFieldPath(null);
     setShowAuditDrawer(false);
     setElapsedSeconds(0);
+    setCheckedDocs({});
     setStep('header');
     try {
-      if (isRandomDrill) {
+      if (customLesson && customDeclaration) {
+        setLesson(customLesson);
+        setDec(structuredClone(customDeclaration));
+        setShowTooltips(customLesson.mode !== 'exam');
+      } else if (isRandomDrill) {
         const res = await api.createRandomDrill(3, drillFocusCategory);
         setLesson(res.lesson);
         setDec(res.declaration);
@@ -168,7 +181,7 @@ export const TrainingLab: React.FC<TrainingLabProps> = ({
 
   useEffect(() => {
     void loadContent();
-  }, [lessonId, isRandomDrill, drillFocusCategory]);
+  }, [lessonId, isRandomDrill, drillFocusCategory, customLesson?.id]);
 
   // 实操计时器（处于填单步骤时每秒递增，交卷查看成绩单时暂停，返回修改自动续计）
   useEffect(() => {
@@ -426,6 +439,35 @@ export const TrainingLab: React.FC<TrainingLabProps> = ({
     specModalIndex !== null
       ? hsLibrary.find((h) => h.hsCode === dec.items[specModalIndex]?.hsCode)?.declarationElements
       : undefined;
+
+  const handleAiSpecHelper = async (idx: number) => {
+    const item = dec.items[idx];
+    if (!item) return;
+    setAiSpecLoadingIdx(idx);
+    try {
+      const tpl = hsLibrary.find((h) => h.hsCode === item.hsCode)?.declarationElements;
+      const res = await api.suggestSpecModel({
+        direction: dec.direction,
+        itemName: item.name,
+        enName: item.enName,
+        hsCode: item.hsCode,
+        currentSpec: item.specModel,
+        templateElements: tpl,
+      });
+      updateItem(idx, { specModel: res.specModel });
+      onNotify(
+        `${res.mode === 'live_ai' ? 'DeepSeek 已生成规范要素：' : '已套用参考模板：'}${res.explanation}`,
+        'success'
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'AI 拟要素失败', 'error');
+    } finally {
+      setAiSpecLoadingIdx(null);
+    }
+  };
+
+  const attachedDocs = deriveAttachedDocsChecklist(dec);
+  const checkedDocCount = attachedDocs.filter((d) => checkedDocs[d.code]).length;
 
   const filteredHsPicker = hsLibrary.filter((h) => {
     if (!hsPickerQuery.trim()) return true;
@@ -1029,6 +1071,22 @@ export const TrainingLab: React.FC<TrainingLabProps> = ({
                         >
                           <SlidersHorizontal className="w-3.5 h-3.5" /> 要素拼装器
                         </button>
+                        {lesson.mode !== 'exam' && (
+                          <button
+                            type="button"
+                            disabled={aiSpecLoadingIdx === idx}
+                            onClick={() => void handleAiSpecHelper(idx)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-amber-950 bg-amber-100 hover:bg-amber-200 border border-amber-300 rounded-lg"
+                            title="由 DeepSeek 根据品名与 HS 编码一键生成符合 255 字节规范的申报要素"
+                          >
+                            {aiSpecLoadingIdx === idx ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Sparkles className="w-3.5 h-3.5 text-amber-700" />
+                            )}
+                            AI 拟要素
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -1206,6 +1264,62 @@ export const TrainingLab: React.FC<TrainingLabProps> = ({
                     </div>
                   </div>
                 ))}
+
+                {/* 真实单一窗口申报必查：随附单证清单核对 */}
+                <div className="rounded-2xl border border-slate-200 bg-white card-elevated p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                    <div className="flex items-center gap-2">
+                      <FileCheck2 className="w-4 h-4 text-blue-700" />
+                      <h3 className="text-sm font-bold text-slate-900">
+                        随附单证核对清单（真实单一窗口上传必查）
+                      </h3>
+                    </div>
+                    <span className="text-xs font-bold text-slate-700 font-mono">
+                      已核对 {checkedDocCount} / {attachedDocs.length}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {attachedDocs.map((doc) => {
+                      const checked = Boolean(checkedDocs[doc.code]);
+                      return (
+                        <label
+                          key={doc.code}
+                          className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-colors ${
+                            checked
+                              ? 'bg-emerald-50/70 border-emerald-300'
+                              : doc.required === 'conditional'
+                                ? 'bg-amber-50/60 border-amber-200 hover:bg-amber-50'
+                                : 'bg-slate-50 border-slate-200 hover:bg-slate-100/70'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) =>
+                              setCheckedDocs((prev) => ({ ...prev, [doc.code]: e.target.checked }))
+                            }
+                            className="mt-1 rounded border-slate-300 text-emerald-600"
+                          />
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-xs font-bold text-slate-900">{doc.name}</span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-xs font-bold ${
+                                  doc.required === 'mandatory'
+                                    ? 'bg-blue-100 text-blue-800'
+                                    : 'bg-amber-200 text-amber-950'
+                                }`}
+                              >
+                                {doc.required === 'mandatory' ? '基础必传' : '本单重点'}
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-700 leading-snug">{doc.reason}</p>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             )}
 

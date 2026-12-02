@@ -21,14 +21,15 @@
 ### 核心业务与引擎（`shared/` & `server/`）
 - **22+ 条中国海关审单硬规则**（`shared/rules/auditEngine.ts`）：毛净重校验、单价总价一致、三单一致、FOB/CIF 运保费逻辑、10 位 HS 编码格式、255 字节规范申报检查、木箱 IPPC / 锂电池 / 品牌 / 旧机电等高频风险词提醒。
 - **税费试算引擎**（`shared/tax/taxCalculator.ts`）：完税价格、关税、从价/从量/复合消费税、进口增值税计算（已修复同币制运费汇率优先采用报关单自定义汇率的问题）。
-- **8 大阶梯仿真实操关卡**（`shared/training/lessons.ts`）：入门录表头 → 三单找茬 → FOB/CIF 运保费 → HS 归类与规范申报 → 红酒消费税/法检/木箱 IPPC → 新能源逆变器+锂电池出口大考 → CFR + RCEP 享惠与价格三项确认 → 空运多品名 + 品牌授权与旧机电合规大考。
+- **8 大阶梯仿真实操关卡 + DeepSeek 无限行业定制出题官**（`lessons.ts`、`aiService.ts`、`AiLessonGeneratorModal.tsx`）：除 8 个阶梯关卡外，支持输入任意行业/货品由 DeepSeek 实时生成英文商业发票+运单+带坑报关单直接进实操台，并配备商品「AI 拟要素」与「随附单证清单核对」。
+- **通关全景课 + 52 条外贸单证英文词典 + 10 大口岸突发应急演练**（`shared/training/learningLibrary.ts`、`KnowledgeGuide.tsx`、`CrisisDrillLab.tsx`）：进/出口 7 步交互全景课、单证英文缩略语秒搜、10 大突发场景处置流程与一键复制客户沟通话术。
 - **海关电子回执仿真与模拟税单**（`shared/training/customsReceipt.ts`）：交卷模拟电子口岸审单流程，输出退单整改 / 布控核查 / 海关放行电子印章、制单计时效率评级与《模拟海关进口税款专用缴款书》。
 - **HS 商品归类快训营**（`shared/training/hsQuizBank.ts`、`web/src/components/HsQuizLab.tsx`）：16 道真实高频情景归类题，即选即析《归类总规则》，错题自动入错题本。
-- **5 维能力雷达与结业证书**（`AbilityRadarCard.tsx`、`CertificateModal.tsx`）：动态评估看单/核对/运保税/HS归类/风控 5 维得分、薄弱项一键定向特训、全通关可打印电子结业证书。
+- **5 维能力雷达、连续打卡、结业证书与跨电脑脱敏存档**（`AbilityRadarCard.tsx`、`CertificateModal.tsx`、`Settings.tsx`）：动态评估 5 维得分与薄弱项一键特训、连续打卡天数统计、全通关可打印结业证书、设置页一键导出/导入脱敏 `.json` 学习存档（严格剔除 API Key）。
 - **双轨自动阅卷与定向错单找茬**（`shared/training/gradingEngine.ts`、`shared/training/faultInjector.ts`）。
 - **26 个报关单核心栏位大白话教学口诀**（`shared/training/fieldGuides.ts`，含价格申报三项确认）。
 - **辅助实用工具**：HS 归类助手、单据解析（PDF/图片/Excel）、单一窗口格式 3 工作表 Excel 导出、自由制单练习工作台。
-- **自动化测试**：4 个测试套件共 17/17 全部通过。
+- **自动化测试**：5 个测试套件共 22/22 全部通过。
 - **实操台交互体验升级（已完成）**：
   - 右侧点输入框 ↔ 左侧单据自动翻页、琥珀金高亮对应来源行，练习模式支持「填入右侧 ↗」一键清洗回填（大考模式自动关闭防作弊）。
   - 实时 22 条海关硬规则边填边检：输入框下方行内红/黄灯提示 + 底部可展开「实时审单体检」药丸（不剧透关卡标准答案）。
