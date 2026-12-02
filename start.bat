@@ -22,9 +22,10 @@ if %errorlevel%==0 (
   exit /b 0
 )
 
-:: 3. 如果还没构建前端静态包，自动构建一次
-if not exist dist\web\index.html (
-  echo [准备界面] 正在构建本地网页资源，请稍候...
+:: 3. 检测前端源码是否有新改动（或尚未构建），有更新则自动重新打包确保永远最新版
+powershell -NoProfile -Command "$dist='dist\web\index.html'; if (!(Test-Path $dist)) { exit 1 }; $dt=(Get-Item $dist).LastWriteTime; $newer=Get-ChildItem 'web\src','shared' -Recurse -File | Where-Object { $_.LastWriteTime -gt $dt } | Select-Object -First 1; if ($newer) { exit 1 } else { exit 0 }"
+if not %errorlevel%==0 (
+  echo [检测到升级] 正在自动更新本地网页界面，请稍候...
   call npm run build
 )
 
