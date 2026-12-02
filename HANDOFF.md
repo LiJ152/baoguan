@@ -10,8 +10,8 @@
 - **核心目标**：帮助外贸/报关新手在正式操作「中国国际贸易单一窗口」之前，通过高仿真外贸单据（商业发票/装箱单/提单）、分步实操录单、自动阅卷、随机错单找茬、口诀速查与错题本、AI 报关老师傅答疑，安全度过新手期；同时保留「自由制单练习」方便平滑过渡到真实业务。
 - **技术栈与环境要求**：
   - **Node.js 24+**（强依赖 Node 24 原生 `node:sqlite`，无 C++ 编译依赖）
-  - 后端：Express 5 + TypeScript，监听 `3456` 端口，本地数据存在 `data/customs.db`
-  - 前端：React + Vite + Tailwind CSS，开发端口 `5173`（自动代理 `/api` 和 `/uploads` 到 `3456`）
+  - 后端：Express 5 + TypeScript，监听 `8787` 端口（避开 Windows Hyper-V/WSL2 保留端口段），本地数据存在 `data/customs.db`
+  - 前端：React + Vite + Tailwind CSS，开发端口 `5173`（自动代理 `/api` 和 `/uploads` 到 `8787`）
   - AI 能力：支持 Google Gemini 原生协议及 OpenAI 兼容协议（DeepSeek / 豆包 / 通义千问等），未配置 API Key 时自动离线兜底。
 
 ---
@@ -21,11 +21,18 @@
 ### 核心业务与引擎（`shared/` & `server/`）
 - **22+ 条中国海关审单硬规则**（`shared/rules/auditEngine.ts`）：毛净重校验、单价总价一致、三单一致、FOB/CIF 运保费逻辑、10 位 HS 编码格式、255 字节规范申报检查、木箱 IPPC / 锂电池 / 品牌 / 旧机电等高频风险词提醒。
 - **税费试算引擎**（`shared/tax/taxCalculator.ts`）：完税价格、关税、从价/从量/复合消费税、进口增值税计算（已修复同币制运费汇率优先采用报关单自定义汇率的问题）。
-- **6 大阶梯仿真实操关卡**（`shared/training/lessons.ts`）：入门录表头 → 三单找茬 → FOB/CIF 运保费 → HS 归类与规范申报 → 红酒消费税/法检/木箱 IPPC → 新能源逆变器+锂电池出师大考。
-- **双轨自动阅卷与随机错单找茬**（`shared/training/gradingEngine.ts`、`shared/training/faultInjector.ts`）。
-- **25 个报关单核心栏位大白话教学口诀**（`shared/training/fieldGuides.ts`）。
+- **8 大阶梯仿真实操关卡**（`shared/training/lessons.ts`）：入门录表头 → 三单找茬 → FOB/CIF 运保费 → HS 归类与规范申报 → 红酒消费税/法检/木箱 IPPC → 新能源逆变器+锂电池出口大考 → CFR + RCEP 享惠与价格三项确认 → 空运多品名 + 品牌授权与旧机电合规大考。
+- **海关电子回执仿真与模拟税单**（`shared/training/customsReceipt.ts`）：交卷模拟电子口岸审单流程，输出退单整改 / 布控核查 / 海关放行电子印章、制单计时效率评级与《模拟海关进口税款专用缴款书》。
+- **HS 商品归类快训营**（`shared/training/hsQuizBank.ts`、`web/src/components/HsQuizLab.tsx`）：16 道真实高频情景归类题，即选即析《归类总规则》，错题自动入错题本。
+- **5 维能力雷达与结业证书**（`AbilityRadarCard.tsx`、`CertificateModal.tsx`）：动态评估看单/核对/运保税/HS归类/风控 5 维得分、薄弱项一键定向特训、全通关可打印电子结业证书。
+- **双轨自动阅卷与定向错单找茬**（`shared/training/gradingEngine.ts`、`shared/training/faultInjector.ts`）。
+- **26 个报关单核心栏位大白话教学口诀**（`shared/training/fieldGuides.ts`，含价格申报三项确认）。
 - **辅助实用工具**：HS 归类助手、单据解析（PDF/图片/Excel）、单一窗口格式 3 工作表 Excel 导出、自由制单练习工作台。
-- **自动化测试**：`tests/core.test.ts`（6 用例）+ `tests/training.test.ts`（4 用例），共 10/10 全部通过。
+- **自动化测试**：4 个测试套件共 17/17 全部通过。
+- **实操台交互体验升级（已完成）**：
+  - 右侧点输入框 ↔ 左侧单据自动翻页、琥珀金高亮对应来源行，练习模式支持「填入右侧 ↗」一键清洗回填（大考模式自动关闭防作弊）。
+  - 实时 22 条海关硬规则边填边检：输入框下方行内红/黄灯提示 + 底部可展开「实时审单体检」药丸（不剧透关卡标准答案）。
+  - 步骤条进度雷达（待填数/绿勾）+「下一待填」快捷跳转 + 商品总价一键对齐 + `sessionStorage` 草稿防丢 + `Ctrl + Enter` 快捷交卷。
 
 ### 前端界面与最近三轮深度视觉优化（`web/`）
 1. **结构重构（解决界面杂乱）**：

@@ -70,6 +70,25 @@
   border-color: #e11d48 !important;
 }
 
+/* 左侧单据联动命中高亮（琥珀金柔和呼吸框） */
+@keyframes docPulseAmber {
+  0% {
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.48);
+  }
+  60% {
+    box-shadow: 0 0 0 6px rgba(245, 158, 11, 0.08);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0);
+  }
+}
+
+.doc-target-highlight {
+  animation: docPulseAmber 1.8s ease-out 2;
+  border-color: #f59e0b !important;
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.28);
+}
+
 /* 报关草单专业打印样式（A4 横向） */
 @media print {
   @page {

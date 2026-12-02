@@ -8,13 +8,17 @@ import {
   Clock,
   BookOpenCheck,
   AlertCircle,
+  BrainCircuit,
 } from 'lucide-react';
 import { TrainingOverview } from '@shared/types/training.js';
 import { api } from '../api';
+import { AbilityRadarCard } from '../components/AbilityRadarCard';
+import { CertificateModal } from '../components/CertificateModal';
 
 interface LearningMapProps {
   onStartLesson: (lessonId: string) => void;
-  onStartRandomDrill: () => void;
+  onStartRandomDrill: (focusCategory?: string) => void;
+  onStartHsQuiz: () => void;
   onOpenKnowledge: (tab?: 'guide' | 'mistakes') => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
@@ -25,14 +29,19 @@ const MODE_STYLE: Record<string, { label: string; badge: string; bar: string }> 
   exam: { label: '出师大考', badge: 'bg-rose-50 text-rose-700', bar: 'bg-rose-500' },
 };
 
+type LessonFilter = 'all' | 'todo' | 'guided' | 'challenge';
+
 export const LearningMap: React.FC<LearningMapProps> = ({
   onStartLesson,
   onStartRandomDrill,
+  onStartHsQuiz,
   onOpenKnowledge,
   onNotify,
 }) => {
   const [overview, setOverview] = useState<TrainingOverview | null>(null);
   const [loading, setLoading] = useState(true);
+  const [filter, setFilter] = useState<LessonFilter>('all');
+  const [showCertModal, setShowCertModal] = useState(false);
 
   useEffect(() => {
     setLoading(true);
@@ -44,18 +53,25 @@ export const LearningMap: React.FC<LearningMapProps> = ({
   }, []);
 
   if (loading || !overview) {
-    return <div className="p-16 text-center text-sm text-slate-500">正在加载学习进度...</div>;
+    return <div className="p-16 text-center text-sm text-slate-600">正在加载学习进度与 5 维能力画像...</div>;
   }
 
   const progressPct = Math.round((overview.passedCount / Math.max(1, overview.totalLessons)) * 100);
   const recommendedLesson =
     overview.lessons.find((l) => l.progress.status !== 'passed') || overview.lessons[0];
+  const allPassed = overview.passedCount >= overview.totalLessons;
+
+  const visibleLessons = overview.lessons.filter((l) => {
+    if (filter === 'todo') return l.progress.status !== 'passed';
+    if (filter === 'guided') return l.mode === 'guided';
+    if (filter === 'challenge') return l.mode === 'fix_errors' || l.mode === 'exam';
+    return true;
+  });
 
   return (
-    <div className="max-w-5xl mx-auto px-6 py-8 space-y-8">
+    <div className="max-w-5xl mx-auto px-6 py-8 space-y-7">
       {/* 顶部旗舰视觉焦点 Hero 卡（深海蓝 + 琥珀金主次分明） */}
       <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0f294a] via-[#153a66] to-[#1b4b82] text-white p-7 shadow-xl">
-        {/* 装饰性柔和光晕 */}
         <div className="pointer-events-none absolute -right-20 -top-20 w-72 h-72 rounded-full bg-blue-400/15 blur-3xl" />
         <div className="pointer-events-none absolute right-24 -bottom-24 w-64 h-64 rounded-full bg-amber-400/10 blur-3xl" />
 
@@ -69,13 +85,18 @@ export const LearningMap: React.FC<LearningMapProps> = ({
               报关新手过渡实训营
             </h1>
             <p className="text-sm text-blue-50 leading-relaxed">
-              对照高仿真英文商业发票、装箱单与海运提单分步实操，交卷自动打分并记录错题——零风险练熟再上「单一窗口」。
+              对照高仿真英文商业发票、装箱单与海空运提单分步实操，模拟真实「单一窗口」海关电子回执与税单，零风险练熟再上岗。
             </p>
 
             {/* 进度条 */}
             <div className="pt-2 max-w-md space-y-1.5">
               <div className="flex items-center justify-between text-xs text-blue-100">
-                <span>通关进度 <strong className="text-white font-mono">{overview.passedCount} / {overview.totalLessons}</strong></span>
+                <span>
+                  通关进度{' '}
+                  <strong className="text-white font-mono">
+                    {overview.passedCount} / {overview.totalLessons}
+                  </strong>
+                </span>
                 <span>{overview.nextRankTip}</span>
               </div>
               <div className="w-full h-2 bg-white/15 rounded-full overflow-hidden">
@@ -87,8 +108,8 @@ export const LearningMap: React.FC<LearningMapProps> = ({
             </div>
           </div>
 
-          {/* 右侧主行动区 */}
-          <div className="flex flex-col gap-3 min-w-[230px]">
+          {/* 右侧主行动区（3 个清晰层次动作） */}
+          <div className="flex flex-col gap-2.5 min-w-[245px]">
             <button
               onClick={() => onStartLesson(recommendedLesson.id)}
               className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-sm shadow-lg transition-all hover:-translate-y-0.5"
@@ -97,15 +118,27 @@ export const LearningMap: React.FC<LearningMapProps> = ({
               <ArrowRight className="w-4 h-4" />
             </button>
 
-            <button
-              onClick={onStartRandomDrill}
-              className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-white/12 hover:bg-white/20 text-white border border-white/20 font-medium text-xs transition-colors"
-            >
-              <Zap className="w-3.5 h-3.5 text-amber-300" /> 来一局 3 分钟「随机错单找茬」
-            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                onClick={onStartHsQuiz}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/20 font-semibold text-xs transition-colors"
+              >
+                <BrainCircuit className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                HS 归类快训
+              </button>
+              <button
+                onClick={() => onStartRandomDrill()}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-white/12 hover:bg-white/22 text-white border border-white/20 font-semibold text-xs transition-colors"
+              >
+                <Zap className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                随机找茬
+              </button>
+            </div>
 
-            <div className="flex items-center justify-between px-1 pt-1 text-xs text-blue-50">
-              <span>平均分 <strong className="font-mono text-white">{overview.averageScore}</strong></span>
+            <div className="flex items-center justify-between px-1 pt-0.5 text-xs text-blue-50">
+              <span>
+                平均分 <strong className="font-mono text-white">{overview.averageScore}</strong>
+              </span>
               <button
                 onClick={() => onOpenKnowledge('mistakes')}
                 className="hover:text-amber-300 inline-flex items-center gap-1 transition-colors"
@@ -124,15 +157,57 @@ export const LearningMap: React.FC<LearningMapProps> = ({
         </div>
       </section>
 
-      {/* 6 大阶梯实操关卡（清晰浮起卡片 + 顶部色彩标识条） */}
+      {/* 5 维报关能力雷达图 + 近期申报轨迹 + 结业证书入口 */}
+      {overview.abilityRadar && (
+        <AbilityRadarCard
+          radar={overview.abilityRadar}
+          recentSubmissions={overview.recentSubmissions || []}
+          allPassed={allPassed}
+          onStartWeakestDrill={(actionType, focusCategory) => {
+            if (actionType === 'hs_quiz') {
+              onStartHsQuiz();
+            } else {
+              onStartRandomDrill(focusCategory);
+            }
+          }}
+          onOpenCertificate={() => setShowCertModal(true)}
+        />
+      )}
+
+      {/* 8 大阶梯实操关卡（带轻量筛选） */}
       <section className="space-y-4">
-        <div className="flex items-baseline justify-between">
-          <h2 className="text-base font-bold text-slate-900">实操闯关路线（共 6 关）</h2>
-          <span className="text-xs text-slate-600">按顺序循序渐进，也支持随时跳关专项练习</span>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-slate-900">
+              实操闯关路线（共 {overview.totalLessons} 关）
+            </h2>
+            <p className="text-xs text-slate-600 mt-0.5">
+              从看单录表头到 RCEP 享惠、旧机电与新能源危品全覆盖，支持按顺序通关或随时跳关专练
+            </p>
+          </div>
+          <div className="inline-flex rounded-xl bg-white border border-slate-200 p-1 text-xs font-semibold">
+            {[
+              { id: 'all', label: '全部关卡' },
+              { id: 'todo', label: '待通关' },
+              { id: 'guided', label: '引导实操' },
+              { id: 'challenge', label: '找茬与大考' },
+            ].map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setFilter(f.id as LessonFilter)}
+                className={`px-3 py-1 rounded-lg transition-colors ${
+                  filter === f.id ? 'bg-[#0f294a] text-white' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          {overview.lessons.map((lesson) => {
+          {visibleLessons.map((lesson) => {
             const passed = lesson.progress.status === 'passed';
             const style = MODE_STYLE[lesson.mode] || MODE_STYLE.guided;
             const shortTitle = lesson.title.replace(/^第\s*\d+\s*关[：:]\s*/, '');
@@ -143,7 +218,6 @@ export const LearningMap: React.FC<LearningMapProps> = ({
                 onClick={() => onStartLesson(lesson.id)}
                 className="group relative overflow-hidden bg-white rounded-2xl border border-slate-200/80 card-elevated cursor-pointer transition-all duration-200 hover:-translate-y-0.5 flex flex-col justify-between"
               >
-                {/* 左侧精致色条区分关卡类型 */}
                 <div className={`absolute left-0 top-0 bottom-0 w-1.5 ${passed ? 'bg-emerald-500' : style.bar}`} />
 
                 <div className="p-5 pl-6 space-y-3">
@@ -158,9 +232,14 @@ export const LearningMap: React.FC<LearningMapProps> = ({
                       >
                         {passed ? <CheckCircle2 className="w-4 h-4" /> : `0${lesson.order}`}
                       </span>
-                      <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-md ${style.badge}`}>
+                      <span className={`text-xs font-semibold px-2 py-0.5 rounded-md ${style.badge}`}>
                         {style.label}
                       </span>
+                      {lesson.order >= 7 && (
+                        <span className="text-xs font-bold px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700">
+                          进阶实战
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-0.5">
@@ -205,6 +284,12 @@ export const LearningMap: React.FC<LearningMapProps> = ({
           })}
         </div>
       </section>
+
+      <CertificateModal
+        open={showCertModal}
+        overview={overview}
+        onClose={() => setShowCertModal(false)}
+      />
     </div>
   );
 };

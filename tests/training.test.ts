@@ -7,9 +7,9 @@ function clone<T>(v: T): T {
   return JSON.parse(JSON.stringify(v)) as T;
 }
 
-describe('新手实训 6 大阶梯关卡与自动阅卷引擎', () => {
-  it('应包含 6 个完整阶梯关卡，每关均具备仿真单据与考核点', () => {
-    expect(TRAINING_LESSONS.length).toBe(6);
+describe('新手实训 8 大阶梯关卡与自动阅卷引擎', () => {
+  it('应包含 8 个完整阶梯关卡，每关均具备仿真单据与考核点', () => {
+    expect(TRAINING_LESSONS.length).toBe(8);
     for (const lesson of TRAINING_LESSONS) {
       expect(lesson.documents.length).toBeGreaterThanOrEqual(1);
       expect(lesson.checkpoints.length).toBeGreaterThanOrEqual(3);

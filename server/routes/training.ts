@@ -1,14 +1,22 @@
 import { Router } from 'express';
 import { Declaration } from '../../shared/types/index.js';
-import { TrainingLesson } from '../../shared/types/training.js';
+import {
+  HsQuizAnswerSubmission,
+  HsQuizTopic,
+  TrainingLesson,
+} from '../../shared/types/training.js';
 import { getLessonById } from '../../shared/training/lessons.js';
 import { gradeLessonSubmission } from '../../shared/training/gradingEngine.js';
 import { generateRandomDrill } from '../../shared/training/faultInjector.js';
+import { buildCustomsReceipt } from '../../shared/training/customsReceipt.js';
+import { pickHsQuizQuestions } from '../../shared/training/hsQuizBank.js';
 import {
   getLessonProgress,
   getSettings,
   getTrainingOverview,
   listMistakes,
+  listWrongHsQuizQuestionIds,
+  recordHsQuizSubmission,
   recordTrainingSubmission,
   resetLessonDraft,
   saveLessonDraft,
@@ -56,22 +64,30 @@ trainingRouter.post('/lessons/:id/reset', (req, res) => {
   res.json({ ok: true, declaration: lesson.initialDeclaration });
 });
 
-// 5. 固定关卡交卷自动阅卷
+// 5. 固定关卡交卷自动阅卷（附带海关电子回执仿真与模拟税单）
 trainingRouter.post('/lessons/:id/submit', (req, res) => {
   const lesson = getLessonById(req.params.id);
   if (!lesson) return res.status(404).json({ error: '关卡不存在' });
   const dec = req.body?.declaration as Declaration;
+  const elapsedSeconds =
+    typeof req.body?.elapsedSeconds === 'number' && req.body.elapsedSeconds > 0
+      ? Math.round(req.body.elapsedSeconds)
+      : undefined;
   if (!dec) return res.status(400).json({ error: '缺少提交的报关单数据' });
 
   const report = gradeLessonSubmission(lesson, dec);
+  report.elapsedSeconds = elapsedSeconds;
+  report.receipt = buildCustomsReceipt(dec, report, elapsedSeconds);
   recordTrainingSubmission(lesson.id, lesson.title, dec, report, false);
   res.json({ report, overview: getTrainingOverview() });
 });
 
-// 6. 生成随机错单找茬特训
+// 6. 生成随机/薄弱项定向错单找茬特训
 trainingRouter.post('/random-drill', (req, res) => {
   const faultCount = Number(req.body?.faultCount) || 3;
-  const drill = generateRandomDrill(Math.max(2, Math.min(5, faultCount)));
+  const focusCategory =
+    typeof req.body?.focusCategory === 'string' ? req.body.focusCategory.trim() : undefined;
+  const drill = generateRandomDrill(Math.max(2, Math.min(5, faultCount)), focusCategory);
   activeRandomDrills.set(drill.id, drill);
   // 控制缓存规模
   if (activeRandomDrills.size > 30) {
@@ -86,10 +102,38 @@ trainingRouter.post('/random-drill/:id/submit', (req, res) => {
   const drill = activeRandomDrills.get(req.params.id);
   if (!drill) return res.status(404).json({ error: '该随机找茬局已过期，请点击「换一题」重新开始' });
   const dec = req.body?.declaration as Declaration;
+  const elapsedSeconds =
+    typeof req.body?.elapsedSeconds === 'number' && req.body.elapsedSeconds > 0
+      ? Math.round(req.body.elapsedSeconds)
+      : undefined;
   if (!dec) return res.status(400).json({ error: '缺少提交的报关单数据' });
 
   const report = gradeLessonSubmission(drill, dec);
+  report.elapsedSeconds = elapsedSeconds;
+  report.receipt = buildCustomsReceipt(dec, report, elapsedSeconds);
   recordTrainingSubmission(drill.id, drill.title, dec, report, true);
+  res.json({ report, overview: getTrainingOverview() });
+});
+
+// 7.5 HS 商品归类快训（抽题 & 交卷批改自动入错题本）
+trainingRouter.get('/hs-quiz', (req, res) => {
+  const topicRaw = typeof req.query.topic === 'string' ? req.query.topic : 'all';
+  const validTopics: HsQuizTopic[] = ['all', 'machinery', 'food_tax', 'battery_risk', 'materials'];
+  const topic: HsQuizTopic = validTopics.includes(topicRaw as HsQuizTopic)
+    ? (topicRaw as HsQuizTopic)
+    : 'all';
+  const count = Math.max(3, Math.min(10, Number(req.query.count) || 5));
+  const wrongIds = listWrongHsQuizQuestionIds();
+  const questions = pickHsQuizQuestions(topic, count, wrongIds);
+  res.json({ topic, questions });
+});
+
+trainingRouter.post('/hs-quiz/submit', (req, res) => {
+  const answers = req.body?.answers as HsQuizAnswerSubmission[];
+  if (!Array.isArray(answers) || answers.length === 0) {
+    return res.status(400).json({ error: '请至少完成一道归类题后再交卷' });
+  }
+  const report = recordHsQuizSubmission(answers);
   res.json({ report, overview: getTrainingOverview() });
 });
 

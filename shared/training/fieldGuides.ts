@@ -162,4 +162,11 @@ export const FIELD_GUIDES: Record<string, FieldGuide> = {
     whereToFind: '看原产地证（CO）、商业发票 Country of Origin 或商品铭牌 Made in XX。',
     pitfall: '进口货如果原产国填成“中国”，属于复进口，容易触发查验与退运核查，务必核实清楚。',
   },
+  'header.priceConfirmations': {
+    fieldKey: 'header.priceConfirmations',
+    title: '价格申报三项确认（特殊关系 / 价格影响 / 特许权使用费）',
+    plainExplain: '中国海关用来判断成交价格是否公允的三个必选开关，进口报关单每票必核。',
+    whereToFind: '看商业发票关联关系声明、合同条款或企业财务确认。',
+    pitfall: '母子公司/关联方交易要把「特殊关系」选「是」；若按市场公允价结算则「价格影响」选「否」；无额外专利/商标授权费则「特许权使用费」选「否」。',
+  },
 };

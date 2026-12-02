@@ -7,6 +7,8 @@ import {
   ShieldAlert,
   Calculator,
   Ship,
+  Target,
+  BrainCircuit,
 } from 'lucide-react';
 import {
   QUARANTINE_CATEGORY_DESC,
@@ -18,7 +20,8 @@ import { api } from '../api';
 interface KnowledgeGuideProps {
   initialTab?: 'guide' | 'mistakes';
   onRetryLesson: (lessonId: string) => void;
-  onStartRandomDrill: () => void;
+  onStartRandomDrill: (focusCategory?: string) => void;
+  onStartHsQuiz: () => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
@@ -57,11 +60,13 @@ export const KnowledgeGuide: React.FC<KnowledgeGuideProps> = ({
   initialTab = 'guide',
   onRetryLesson,
   onStartRandomDrill,
+  onStartHsQuiz,
   onNotify,
 }) => {
   const [subTab, setSubTab] = useState<'guide' | 'mistakes'>(initialTab);
   const [mistakes, setMistakes] = useState<MistakeRecord[]>([]);
   const [loading, setLoading] = useState(false);
+  const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
 
   const loadMistakes = async () => {
     setLoading(true);
@@ -93,6 +98,30 @@ export const KnowledgeGuide: React.FC<KnowledgeGuideProps> = ({
   };
 
   const unmasteredCount = mistakes.filter((m) => !m.mastered).length;
+  const masteredCount = mistakes.length - unmasteredCount;
+  const masteryPct = mistakes.length > 0 ? Math.round((masteredCount / mistakes.length) * 100) : 100;
+  const categories = Array.from(new Set(mistakes.map((m) => m.category)));
+  const filteredMistakes =
+    categoryFilter === 'ALL' ? mistakes : mistakes.filter((m) => m.category === categoryFilter);
+
+  // 统计未掌握错题最多的分类，供“一键定向特训”使用
+  const topWeakCategory = (() => {
+    const counts = new Map<string, number>();
+    for (const m of mistakes) {
+      if (!m.mastered) {
+        counts.set(m.category, (counts.get(m.category) || 0) + m.wrongCount);
+      }
+    }
+    let best = '';
+    let bestCnt = 0;
+    for (const [k, v] of counts.entries()) {
+      if (v > bestCnt) {
+        best = k;
+        bestCnt = v;
+      }
+    }
+    return best;
+  })();
 
   return (
     <div className="max-w-6xl mx-auto px-5 py-6 space-y-6">
@@ -228,80 +257,164 @@ export const KnowledgeGuide: React.FC<KnowledgeGuideProps> = ({
           </section>
         </div>
       ) : (
-        /* 个人错题本 Tab */
-        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-          {loading ? (
-            <div className="p-10 text-center text-sm text-slate-600">正在加载错题本...</div>
-          ) : mistakes.length === 0 ? (
-            <div className="p-12 text-center space-y-3">
-              <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto" />
-              <div className="font-semibold text-slate-800">错题本目前干干净净！</div>
-              <p className="text-xs text-slate-600">
-                去闯关地图或来一局随机错单找茬，交卷时系统会自动帮你记录每一个做错的退单坑。
-              </p>
-              <button
-                onClick={onStartRandomDrill}
-                className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg"
-              >
-                去刷一局随机找茬
-              </button>
-            </div>
-          ) : (
-            <div className="divide-y divide-slate-100">
-              {mistakes.map((m) => (
-                <div
-                  key={m.id}
-                  className={`p-4 flex flex-wrap items-start justify-between gap-4 ${
-                    m.mastered ? 'bg-slate-50/60 opacity-75' : 'bg-white'
-                  }`}
-                >
-                  <div className="space-y-1.5 flex-1 min-w-[280px]">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="px-2 py-0.5 text-xs font-semibold rounded bg-red-100 text-red-700">
-                        {m.category}
-                      </span>
-                      <span className="font-bold text-sm text-slate-900">{m.title}</span>
-                      <span className="text-xs text-slate-600">
-                        来源：{m.lessonTitle} · 累计出错 {m.wrongCount} 次
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-700 leading-relaxed">{m.detail}</p>
-                    <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200/70 rounded-lg px-2.5 py-1.5">
-                      ⚠ {m.suggestion}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {m.lessonId !== 'random-drill' ? (
-                      <button
-                        onClick={() => onRetryLesson(m.lessonId)}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" /> 重练本关
-                      </button>
-                    ) : (
-                      <button
-                        onClick={onStartRandomDrill}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" /> 再刷找茬
-                      </button>
-                    )}
+        /* 个人错题本 Tab（含错题消灭率、维度筛选与薄弱项一键特训） */
+        <div className="space-y-4">
+          {mistakes.length > 0 && (
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-4">
+              <div className="space-y-1.5 min-w-[240px] flex-1">
+                <div className="flex items-center justify-between text-xs font-bold text-slate-800">
+                  <span>
+                    错题消灭率 <span className="font-mono text-emerald-700">{masteryPct}%</span>（已攻克 {masteredCount} / {mistakes.length}）
+                  </span>
+                  {topWeakCategory && (
+                    <span className="text-amber-800">高频易错：{topWeakCategory}</span>
+                  )}
+                </div>
+                <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-amber-400 to-emerald-500 transition-all"
+                    style={{ width: `${masteryPct}%` }}
+                  />
+                </div>
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setCategoryFilter('ALL')}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold ${
+                      categoryFilter === 'ALL'
+                        ? 'bg-[#0f294a] text-white'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    }`}
+                  >
+                    全部 ({mistakes.length})
+                  </button>
+                  {categories.map((cat) => (
                     <button
-                      onClick={() => void handleToggleMaster(m.id)}
-                      className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg border ${
-                        m.mastered
-                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                          : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                      key={cat}
+                      type="button"
+                      onClick={() => setCategoryFilter(cat)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold ${
+                        categoryFilter === cat
+                          ? 'bg-[#0f294a] text-white'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                       }`}
                     >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      {m.mastered ? '已掌握' : '标为已掌握'}
+                      {cat}
                     </button>
-                  </div>
+                  ))}
                 </div>
-              ))}
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (topWeakCategory.includes('规范') || topWeakCategory.includes('归类')) {
+                      onStartHsQuiz();
+                    } else {
+                      onStartRandomDrill(topWeakCategory || undefined);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs shadow-xs"
+                >
+                  <Target className="w-4 h-4" />
+                  {topWeakCategory
+                    ? `针对「${topWeakCategory}」开启专属特训`
+                    : '开启错单找茬特训'}
+                </button>
+              </div>
             </div>
           )}
+
+          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+            {loading ? (
+              <div className="p-10 text-center text-sm text-slate-600">正在加载错题本...</div>
+            ) : mistakes.length === 0 ? (
+              <div className="p-12 text-center space-y-3">
+                <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto" />
+                <div className="font-semibold text-slate-800">错题本目前干干净净！</div>
+                <p className="text-xs text-slate-600">
+                  去闯关地图、刷一组 HS 归类快训或来一局随机找茬，做错的知识点都会自动记到这里。
+                </p>
+                <div className="flex items-center justify-center gap-2">
+                  <button
+                    onClick={onStartHsQuiz}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0f294a] hover:bg-blue-900 rounded-lg"
+                  >
+                    <BrainCircuit className="w-3.5 h-3.5" /> 刷 5 道 HS 归类快训
+                  </button>
+                  <button
+                    onClick={() => onStartRandomDrill()}
+                    className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg"
+                  >
+                    去刷一局随机找茬
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {filteredMistakes.map((m) => (
+                  <div
+                    key={m.id}
+                    className={`p-4 flex flex-wrap items-start justify-between gap-4 ${
+                      m.mastered ? 'bg-slate-50/60 opacity-75' : 'bg-white'
+                    }`}
+                  >
+                    <div className="space-y-1.5 flex-1 min-w-[280px]">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="px-2 py-0.5 text-xs font-semibold rounded bg-red-100 text-red-700">
+                          {m.category}
+                        </span>
+                        <span className="font-bold text-sm text-slate-900">{m.title}</span>
+                        <span className="text-xs text-slate-600">
+                          来源：{m.lessonTitle} · 累计出错 {m.wrongCount} 次
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-700 leading-relaxed">{m.detail}</p>
+                      <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200/70 rounded-lg px-2.5 py-1.5">
+                        ⚠ {m.suggestion}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {m.lessonId === 'hs-quiz' ? (
+                        <button
+                          onClick={onStartHsQuiz}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg"
+                        >
+                          <BrainCircuit className="w-3.5 h-3.5" /> 重练归类快训
+                        </button>
+                      ) : m.lessonId !== 'random-drill' ? (
+                        <button
+                          onClick={() => onRetryLesson(m.lessonId)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" /> 重练本关
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => onStartRandomDrill(m.category)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" /> 同类定向找茬
+                        </button>
+                      )}
+                      <button
+                        onClick={() => void handleToggleMaster(m.id)}
+                        className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg border ${
+                          m.mastered
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                        }`}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        {m.mastered ? '已掌握' : '标为已掌握'}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>

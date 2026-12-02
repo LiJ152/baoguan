@@ -268,23 +268,49 @@ const FAULT_POOL: FaultSpec[] = [
 
 /**
  * 动态生成一局包含 3~4 个随机退单坑的「随机错单找茬」实训关卡
+ * 可选传入 focusCategory，优先注入对应薄弱维度的坑点实现定向特训
  */
-export function generateRandomDrill(faultCount = 3): TrainingLesson {
+export function generateRandomDrill(faultCount = 3, focusCategory?: string): TrainingLesson {
   const { dec, docs } = createCleanTemplate();
-  const shuffled = [...FAULT_POOL].sort(() => Math.random() - 0.5);
-  const picked = shuffled.slice(0, Math.min(faultCount, FAULT_POOL.length));
+  const focusKw = focusCategory?.trim() || '';
+
+  let orderedPool = [...FAULT_POOL].sort(() => Math.random() - 0.5);
+  if (focusKw) {
+    // 预检每个 fault 的分类标签，把命中的薄弱维度坑点排在最前面
+    const scored = orderedPool.map((f) => {
+      const probe = structuredClone(dec);
+      const cp = f.apply(probe);
+      const hit =
+        cp.category.includes(focusKw) ||
+        focusKw.includes(cp.category) ||
+        (focusKw.includes('运保') && f.id === 'fault-freight') ||
+        (focusKw.includes('单单') && (f.id === 'fault-gw' || f.id === 'fault-price' || f.id === 'fault-bl')) ||
+        (focusKw.includes('归类') && f.id === 'fault-hs');
+      return { f, hit };
+    });
+    orderedPool = [
+      ...scored.filter((x) => x.hit).map((x) => x.f),
+      ...scored.filter((x) => !x.hit).map((x) => x.f),
+    ];
+  }
+
+  const picked = orderedPool.slice(0, Math.min(faultCount, FAULT_POOL.length));
   const checkpoints = picked.map((f) => f.apply(dec));
 
   return {
     id: `random-drill-${Date.now()}`,
     order: 99,
-    title: '⚡ 随机错单找茬特训',
-    subtitle: `本局系统已随机藏入 ${checkpoints.length} 个经典退单隐患，限时找出并全部修对！`,
+    title: focusKw ? `🎯 错题定向特训（主攻：${focusKw}）` : '⚡ 随机错单找茬特训',
+    subtitle: focusKw
+      ? `已针对你的薄弱维度「${focusKw}」定向注入 ${checkpoints.length} 个高发退单坑，逐一攻克！`
+      : `本局系统已随机藏入 ${checkpoints.length} 个经典退单隐患，限时找出并全部修对！`,
     difficulty: 2,
     estimatedMinutes: 4,
     mode: 'fix_errors',
-    tags: ['随机找茬', '无限刷题', '火眼金睛'],
-    briefing: `本局随机找茬已在一份标准德国进口单里偷偷篡改了 ${checkpoints.length} 处关键数据。请对照左侧正本单据逐栏核对，揪出全部隐患并点击「交卷批改」！`,
+    tags: focusKw ? ['定向特训', focusKw, '错题攻克'] : ['随机找茬', '无限刷题', '火眼金睛'],
+    briefing: focusKw
+      ? `本局定向特训根据你的历史薄弱项「${focusKw}」，在一票标准德国进口单里定向埋入了 ${checkpoints.length} 处隐患。请对照左侧正本单据仔细核对并全部修对！`
+      : `本局随机找茬已在一份标准德国进口单里偷偷篡改了 ${checkpoints.length} 处关键数据。请对照左侧正本单据逐栏核对，揪出全部隐患并点击「交卷批改」！`,
     objectives: [
       `找出并修复隐藏在本单中的全部 ${checkpoints.length} 个退单隐患`,
       '确保最终交卷 0 红灯，全部考点一次通过',

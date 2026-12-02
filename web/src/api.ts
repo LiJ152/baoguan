@@ -10,6 +10,10 @@ import {
 } from '@shared/types/index.js';
 import {
   GradingReport,
+  HsQuizAnswerSubmission,
+  HsQuizQuestion,
+  HsQuizReport,
+  HsQuizTopic,
   LessonProgress,
   MistakeRecord,
   TrainingLesson,
@@ -236,34 +240,47 @@ export const api = {
     });
   },
 
-  submitLesson(id: string, declaration: Declaration) {
+  submitLesson(id: string, declaration: Declaration, elapsedSeconds?: number) {
     return request<{ report: GradingReport; overview: TrainingOverview }>(
       `/api/training/lessons/${id}/submit`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ declaration }),
+        body: JSON.stringify({ declaration, elapsedSeconds }),
       }
     );
   },
 
-  createRandomDrill(faultCount = 3) {
+  createRandomDrill(faultCount = 3, focusCategory?: string) {
     return request<{ lesson: TrainingLesson; declaration: Declaration }>('/api/training/random-drill', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ faultCount }),
+      body: JSON.stringify({ faultCount, focusCategory }),
     });
   },
 
-  submitRandomDrill(id: string, declaration: Declaration) {
+  submitRandomDrill(id: string, declaration: Declaration, elapsedSeconds?: number) {
     return request<{ report: GradingReport; overview: TrainingOverview }>(
       `/api/training/random-drill/${id}/submit`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ declaration }),
+        body: JSON.stringify({ declaration, elapsedSeconds }),
       }
     );
+  },
+
+  getHsQuiz(topic: HsQuizTopic = 'all', count = 5) {
+    const sp = new URLSearchParams({ topic, count: String(count) });
+    return request<{ topic: HsQuizTopic; questions: HsQuizQuestion[] }>(`/api/training/hs-quiz?${sp.toString()}`);
+  },
+
+  submitHsQuiz(answers: HsQuizAnswerSubmission[]) {
+    return request<{ report: HsQuizReport; overview: TrainingOverview }>('/api/training/hs-quiz/submit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ answers }),
+    });
   },
 
   listMistakes() {

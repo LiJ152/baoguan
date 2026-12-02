@@ -78,6 +78,14 @@ function evaluateCheckpoint(
       expectedDisplay = '消除对应海关审单红灯';
       break;
     }
+    case 'boolean_exact': {
+      const aBool = Boolean(actual);
+      const eBool = Boolean(cp.expectedValue);
+      passed = aBool === eBool;
+      actualDisplay = aBool ? '是' : '否';
+      expectedDisplay = eBool ? '是' : '否';
+      break;
+    }
   }
 
   return {

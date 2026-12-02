@@ -8,12 +8,20 @@ import {
   HsLibraryEntry,
 } from '../../shared/types/index.js';
 import {
+  AbilityDimensionKey,
+  AbilityDimensionScore,
+  AbilityRadar,
   GradingReport,
+  HsQuizAnswerSubmission,
+  HsQuizGradeItem,
+  HsQuizReport,
   LessonProgress,
   MistakeRecord,
+  RecentSubmissionSummary,
   TrainingOverview,
 } from '../../shared/types/training.js';
 import { TRAINING_LESSONS } from '../../shared/training/lessons.js';
+import { getHsQuizQuestionById } from '../../shared/training/hsQuizBank.js';
 import {
   INITIAL_DECLARATIONS,
   INITIAL_HS_LIBRARY,
@@ -99,6 +107,16 @@ function initSchema() {
       wrong_count INTEGER DEFAULT 1,
       mastered INTEGER DEFAULT 0,
       last_wrong_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS hs_quiz_attempts (
+      id TEXT PRIMARY KEY,
+      question_id TEXT NOT NULL,
+      topic TEXT NOT NULL,
+      selected_hs TEXT NOT NULL,
+      correct_hs TEXT NOT NULL,
+      is_correct INTEGER NOT NULL,
+      answered_at TEXT NOT NULL
     );
   `);
 
@@ -554,6 +572,271 @@ export function toggleMistakeMastered(id: string): MistakeRecord | null {
   return listMistakes().find((m) => m.id === id) || null;
 }
 
+export function listWrongHsQuizQuestionIds(): string[] {
+  const rows = db
+    .prepare(
+      `SELECT question_id FROM hs_quiz_attempts
+       WHERE is_correct = 0
+       GROUP BY question_id
+       ORDER BY MAX(answered_at) DESC
+       LIMIT 10`
+    )
+    .all() as Array<{ question_id: string }>;
+  return rows.map((r) => String(r.question_id));
+}
+
+export function recordHsQuizSubmission(answers: HsQuizAnswerSubmission[]): HsQuizReport {
+  const now = new Date().toISOString();
+  const items: HsQuizGradeItem[] = [];
+  let correctCount = 0;
+  let recordedMistakeCount = 0;
+
+  for (const ans of answers) {
+    const q = getHsQuizQuestionById(ans.questionId);
+    if (!q) continue;
+    const selected = String(ans.selectedHsCode || '').replace(/\s+/g, '');
+    const isCorrect = selected === q.correctHsCode;
+    if (isCorrect) correctCount += 1;
+
+    const correctOpt = q.options.find((o) => o.hsCode === q.correctHsCode);
+
+    db.prepare(
+      `INSERT INTO hs_quiz_attempts (id, question_id, topic, selected_hs, correct_hs, is_correct, answered_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      `hsq-${crypto.randomUUID().slice(0, 8)}`,
+      q.id,
+      q.topic,
+      selected,
+      q.correctHsCode,
+      isCorrect ? 1 : 0,
+      now
+    );
+
+    if (!isCorrect) {
+      recordedMistakeCount += 1;
+      const mId = `m-hsquiz-${q.id}`;
+      const detail = `你的选择：${selected || '（未选）'}；正确编码：${q.correctHsCode}（${correctOpt?.name || q.cnSummary}）。${q.ruleExplain}`;
+      db.prepare(
+        `INSERT INTO mistake_book (id, rule_code, lesson_id, lesson_title, category, title, detail, suggestion, wrong_count, mastered, last_wrong_at)
+         VALUES (?, ?, 'hs-quiz', 'HS 商品归类快训', '规范申报', ?, ?, ?, 1, 0, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           detail = excluded.detail,
+           wrong_count = mistake_book.wrong_count + 1,
+           mastered = 0,
+           last_wrong_at = excluded.last_wrong_at`
+      ).run(mId, q.id, `HS归类：${q.cnSummary}`, detail, `${q.trapNote} ${q.regulatoryTip}`, now);
+    }
+
+    items.push({
+      questionId: q.id,
+      cnSummary: q.cnSummary,
+      selectedHsCode: selected,
+      correctHsCode: q.correctHsCode,
+      correctName: correctOpt?.name || q.cnSummary,
+      isCorrect,
+      ruleExplain: q.ruleExplain,
+      trapNote: q.trapNote,
+      regulatoryTip: q.regulatoryTip,
+    });
+  }
+
+  const total = items.length;
+  const accuracy = total > 0 ? Math.round((correctCount / total) * 100) : 0;
+  const stars: 0 | 1 | 2 | 3 = accuracy >= 100 ? 3 : accuracy >= 80 ? 2 : accuracy >= 60 ? 1 : 0;
+
+  return {
+    total,
+    correctCount,
+    accuracy,
+    stars,
+    recordedMistakeCount,
+    items,
+  };
+}
+
+function mapCategoryToDimension(category: string): AbilityDimensionKey {
+  if (/表头|看单|收发|提单|基础/.test(category)) return 'doc_reading';
+  if (/单证|权重|金额|数量|核对/.test(category)) return 'cross_check';
+  if (/运保|成交|税费|消费税|汇率/.test(category)) return 'incoterm_tax';
+  if (/归类|规范|HS|要素/.test(category)) return 'hs_spec';
+  return 'risk_compliance';
+}
+
+function computeAbilityRadar(): AbilityRadar {
+  const buckets: Record<AbilityDimensionKey, { earned: number; max: number; count: number }> = {
+    doc_reading: { earned: 0, max: 0, count: 0 },
+    cross_check: { earned: 0, max: 0, count: 0 },
+    incoterm_tax: { earned: 0, max: 0, count: 0 },
+    hs_spec: { earned: 0, max: 0, count: 0 },
+    risk_compliance: { earned: 0, max: 0, count: 0 },
+  };
+
+  const subRows = db
+    .prepare('SELECT report_json FROM training_submissions ORDER BY submitted_at DESC LIMIT 40')
+    .all() as Array<{ report_json: string }>;
+
+  for (const row of subRows) {
+    try {
+      const report = JSON.parse(String(row.report_json)) as GradingReport;
+      for (const cp of report.checkpointResults || []) {
+        const dim = mapCategoryToDimension(cp.category || '');
+        buckets[dim].earned += Number(cp.earnedScore || 0);
+        buckets[dim].max += Number(cp.maxScore || 0);
+        buckets[dim].count += 1;
+      }
+      // 审单红灯率计入风控合规维度
+      const errCnt = (report.auditReport?.issues || []).filter((i) => i.severity === 'error').length;
+      buckets.risk_compliance.earned += Math.max(0, 20 - errCnt * 6);
+      buckets.risk_compliance.max += 20;
+      buckets.risk_compliance.count += 1;
+    } catch {
+      // 忽略损坏 JSON
+    }
+  }
+
+  // 把 HS 归类快训成绩并入「HS 归类与规范申报」维度
+  const quizRow = db
+    .prepare('SELECT COUNT(*) as total, COALESCE(SUM(is_correct), 0) as correct FROM hs_quiz_attempts')
+    .get() as { total: number; correct: number };
+  const hsQuizAnswered = Number(quizRow.total || 0);
+  const hsQuizCorrect = Number(quizRow.correct || 0);
+  const hsQuizAccuracy = hsQuizAnswered > 0 ? Math.round((hsQuizCorrect / hsQuizAnswered) * 100) : 0;
+
+  if (hsQuizAnswered > 0) {
+    buckets.hs_spec.earned += hsQuizCorrect * 15;
+    buckets.hs_spec.max += hsQuizAnswered * 15;
+    buckets.hs_spec.count += hsQuizAnswered;
+  }
+
+  const meta: Array<{
+    key: AbilityDimensionKey;
+    label: string;
+    shortLabel: string;
+    tip: string;
+    actionType: 'hs_quiz' | 'random_drill';
+    focusCategory: string;
+  }> = [
+    {
+      key: 'doc_reading',
+      label: '看单录单',
+      shortLabel: '看单',
+      tip: '从英文商业发票/提单快速准确提取单号、收发方与国别',
+      actionType: 'random_drill',
+      focusCategory: '单证一致',
+    },
+    {
+      key: 'cross_check',
+      label: '单单核对',
+      shortLabel: '核对',
+      tip: '核查毛净重逻辑、单价×数量=总价及三单一致性',
+      actionType: 'random_drill',
+      focusCategory: '权重校验',
+    },
+    {
+      key: 'incoterm_tax',
+      label: '运保与税费',
+      shortLabel: '运保税',
+      tip: '熟练运用 FOB/CIF/CFR 运保费申报与消费税/关税规则',
+      actionType: 'random_drill',
+      focusCategory: '成交运保',
+    },
+    {
+      key: 'hs_spec',
+      label: 'HS 归类与申报',
+      shortLabel: 'HS归类',
+      tip: '10 位 HS 编码归类判断与规范申报要素拼装',
+      actionType: 'hs_quiz',
+      focusCategory: '规范申报',
+    },
+    {
+      key: 'risk_compliance',
+      label: '风控与合规',
+      shortLabel: '风控',
+      tip: '识别 IPPC 木箱、锂电池危包、品牌授权、旧机电与三项确认',
+      actionType: 'random_drill',
+      focusCategory: '查验风险',
+    },
+  ];
+
+  const dimensions: AbilityDimensionScore[] = meta.map((m) => {
+    const b = buckets[m.key];
+    // 未练习过给基础起跑分 20（让雷达图有清晰轮廓且明确提示待点亮）
+    const score = b.max > 0 ? Math.round((b.earned / b.max) * 100) : 20;
+    return {
+      key: m.key,
+      label: m.label,
+      shortLabel: m.shortLabel,
+      score,
+      sampleCount: b.count,
+      tip: m.tip,
+    };
+  });
+
+  // 找最弱项（优先找已有样本中分数最低的；全都没样本时默认推荐 HS 归类或看单）
+  const sorted = [...dimensions].sort((a, b) => a.score - b.score || a.sampleCount - b.sampleCount);
+  const weakest = sorted[0];
+  const weakestMeta = meta.find((m) => m.key === weakest.key) || meta[3];
+
+  const mistakeStats = db
+    .prepare('SELECT COUNT(*) as total, COALESCE(SUM(mastered), 0) as mastered FROM mistake_book')
+    .get() as { total: number; mastered: number };
+  const totalMistakes = Number(mistakeStats.total || 0);
+  const masteredMistakes = Number(mistakeStats.mastered || 0);
+  const mistakeMasteryRate =
+    totalMistakes > 0 ? Math.round((masteredMistakes / totalMistakes) * 100) : 100;
+
+  return {
+    dimensions,
+    weakestKey: weakest.key,
+    weakestLabel: weakest.label,
+    weakestActionType: weakestMeta.actionType,
+    weakestFocusCategory: weakestMeta.focusCategory,
+    mistakeMasteryRate,
+    totalMistakes,
+    masteredMistakes,
+    hsQuizAnswered,
+    hsQuizAccuracy,
+  };
+}
+
+function listRecentSubmissions(limit = 5): RecentSubmissionSummary[] {
+  const rows = db
+    .prepare(
+      `SELECT id, lesson_id, is_random_drill, score, stars, passed, report_json, submitted_at
+       FROM training_submissions
+       ORDER BY submitted_at DESC
+       LIMIT ?`
+    )
+    .all(limit) as Array<Record<string, unknown>>;
+
+  return rows.map((r) => {
+    let lessonTitle = String(r.lesson_id);
+    let elapsedSeconds: number | undefined;
+    let receiptStatus: RecentSubmissionSummary['receiptStatus'];
+    try {
+      const rep = JSON.parse(String(r.report_json)) as GradingReport;
+      lessonTitle = rep.lessonTitle || lessonTitle;
+      elapsedSeconds = rep.elapsedSeconds;
+      receiptStatus = rep.receipt?.status;
+    } catch {
+      // ignore
+    }
+    return {
+      id: String(r.id),
+      lessonId: String(r.lesson_id),
+      lessonTitle,
+      isRandomDrill: Boolean(r.is_random_drill),
+      score: Number(r.score || 0),
+      stars: Number(r.stars || 0),
+      passed: Boolean(r.passed),
+      elapsedSeconds,
+      receiptStatus,
+      submittedAt: String(r.submitted_at),
+    };
+  });
+}
+
 export function getTrainingOverview(): TrainingOverview {
   const lessons = TRAINING_LESSONS.map((lesson) => ({
     id: lesson.id,
@@ -569,6 +852,7 @@ export function getTrainingOverview(): TrainingOverview {
   }));
 
   const passedCount = lessons.filter((l) => l.progress.status === 'passed').length;
+  const totalLessons = lessons.length;
   const subStats = db
     .prepare('SELECT COUNT(*) as cnt, COALESCE(AVG(score), 0) as avg_score FROM training_submissions')
     .get() as { cnt: number; avg_score: number };
@@ -578,15 +862,19 @@ export function getTrainingOverview(): TrainingOverview {
 
   let rankTitle = '报关小白';
   let rankLevel = 1;
-  let nextRankTip = '完成第 1、2 关即可晋升「制单学徒」';
-  if (passedCount >= 6) {
+  let nextRankTip = '完成前 2 关即可晋升「制单学徒」';
+  if (passedCount >= totalLessons) {
     rankTitle = '出师通关达人';
+    rankLevel = 5;
+    nextRankTip = '全部 8 大阶梯实战关卡已通关！可领取电子结业证书';
+  } else if (passedCount >= 6) {
+    rankTitle = '高级关务专员';
     rankLevel = 4;
-    nextRankTip = '全部阶梯关卡已通关！可去自由制单练习或继续刷随机找茬巩固手感';
+    nextRankTip = `还差 ${totalLessons - passedCount} 关即可全部出师，解锁电子结业证书`;
   } else if (passedCount >= 4) {
     rankTitle = '审单能手';
     rankLevel = 3;
-    nextRankTip = `还差 ${6 - passedCount} 关即可完成出师大考，晋升「出师通关达人」`;
+    nextRankTip = `再通关 ${6 - passedCount} 关即可晋升「高级关务专员」`;
   } else if (passedCount >= 2) {
     rankTitle = '制单学徒';
     rankLevel = 2;
@@ -598,10 +886,12 @@ export function getTrainingOverview(): TrainingOverview {
     rankLevel,
     nextRankTip,
     passedCount,
-    totalLessons: lessons.length,
+    totalLessons,
     averageScore: Math.round(Number(subStats.avg_score || 0)),
     totalSubmissions: Number(subStats.cnt || 0),
     unmasteredMistakes: Number(unmasteredRow.cnt || 0),
+    abilityRadar: computeAbilityRadar(),
+    recentSubmissions: listRecentSubmissions(5),
     lessons,
   };
 }

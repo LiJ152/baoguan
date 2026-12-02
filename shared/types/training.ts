@@ -39,7 +39,8 @@ export type CheckpointRuleType =
   | 'number_close'
   | 'hs_exact'
   | 'no_audit_error_code'
-  | 'spec_valid';
+  | 'spec_valid'
+  | 'boolean_exact';
 
 export interface LessonCheckpoint {
   id: string;
@@ -48,7 +49,7 @@ export interface LessonCheckpoint {
   weight: number; // 考点分值
   fieldPath: string; // 如 header.blNo / item.0.hsCode
   ruleType: CheckpointRuleType;
-  expectedValue?: string | number;
+  expectedValue?: string | number | boolean;
   expectedAny?: string[]; // contains_any 使用
   tolerance?: number; // number_close 容差
   forbiddenErrorCodePrefix?: string; // no_audit_error_code 使用
@@ -91,6 +92,32 @@ export interface CheckpointResult {
   consequence: string;
 }
 
+export type CustomsReceiptStatus = 'rejected' | 'inspection' | 'released';
+
+export interface SimulatedTaxBill {
+  billNo: string;
+  dutiableValueCny: number;
+  dutyAmount: number;
+  consumptionTaxAmount: number;
+  vatAmount: number;
+  totalTax: number;
+  currencyNote: string;
+}
+
+export interface CustomsReceipt {
+  receiptNo: string;
+  status: CustomsReceiptStatus;
+  statusTitle: string;
+  stampText: string;
+  customsOffice: string;
+  processedAt: string;
+  elapsedSeconds?: number;
+  efficiencyLabel?: string;
+  officialMessage: string;
+  actionItems: string[];
+  taxBill?: SimulatedTaxBill;
+}
+
 export interface GradingReport {
   lessonId: string;
   lessonTitle: string;
@@ -105,6 +132,8 @@ export interface GradingReport {
   checkpointResults: CheckpointResult[];
   auditReport: AuditReport;
   summaryText: string;
+  elapsedSeconds?: number;
+  receipt?: CustomsReceipt;
 }
 
 export interface LessonProgress {
@@ -138,6 +167,97 @@ export interface FieldGuide {
   pitfall: string;
 }
 
+export type AbilityDimensionKey =
+  | 'doc_reading'
+  | 'cross_check'
+  | 'incoterm_tax'
+  | 'hs_spec'
+  | 'risk_compliance';
+
+export interface AbilityDimensionScore {
+  key: AbilityDimensionKey;
+  label: string;
+  shortLabel: string;
+  score: number; // 0-100
+  sampleCount: number;
+  tip: string;
+}
+
+export interface AbilityRadar {
+  dimensions: AbilityDimensionScore[];
+  weakestKey: AbilityDimensionKey;
+  weakestLabel: string;
+  weakestActionType: 'hs_quiz' | 'random_drill';
+  weakestFocusCategory: string;
+  mistakeMasteryRate: number; // 0-100
+  totalMistakes: number;
+  masteredMistakes: number;
+  hsQuizAnswered: number;
+  hsQuizAccuracy: number; // 0-100
+}
+
+export interface RecentSubmissionSummary {
+  id: string;
+  lessonId: string;
+  lessonTitle: string;
+  isRandomDrill: boolean;
+  score: number;
+  stars: number;
+  passed: boolean;
+  elapsedSeconds?: number;
+  receiptStatus?: CustomsReceiptStatus;
+  submittedAt: string;
+}
+
+export type HsQuizTopic = 'all' | 'machinery' | 'food_tax' | 'battery_risk' | 'materials';
+
+export interface HsQuizOption {
+  hsCode: string;
+  name: string;
+  dutyHint: string;
+}
+
+export interface HsQuizQuestion {
+  id: string;
+  topic: Exclude<HsQuizTopic, 'all'>;
+  topicLabel: string;
+  difficulty: 1 | 2 | 3;
+  enDescription: string;
+  cnSummary: string;
+  keySpecs: string[];
+  options: HsQuizOption[];
+  correctHsCode: string;
+  ruleExplain: string;
+  trapNote: string;
+  regulatoryTip: string;
+}
+
+export interface HsQuizAnswerSubmission {
+  questionId: string;
+  selectedHsCode: string;
+}
+
+export interface HsQuizGradeItem {
+  questionId: string;
+  cnSummary: string;
+  selectedHsCode: string;
+  correctHsCode: string;
+  correctName: string;
+  isCorrect: boolean;
+  ruleExplain: string;
+  trapNote: string;
+  regulatoryTip: string;
+}
+
+export interface HsQuizReport {
+  total: number;
+  correctCount: number;
+  accuracy: number;
+  stars: 0 | 1 | 2 | 3;
+  recordedMistakeCount: number;
+  items: HsQuizGradeItem[];
+}
+
 export interface TrainingOverview {
   rankTitle: string;
   rankLevel: number;
@@ -147,6 +267,8 @@ export interface TrainingOverview {
   averageScore: number;
   totalSubmissions: number;
   unmasteredMistakes: number;
+  abilityRadar?: AbilityRadar;
+  recentSubmissions?: RecentSubmissionSummary[];
   lessons: Array<{
     id: string;
     order: number;

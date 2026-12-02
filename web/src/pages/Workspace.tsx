@@ -437,7 +437,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
       <div className="flex-1 flex overflow-hidden">
         {/* 左栏：原始单据 AI 提取 + 三单交叉核对表 */}
         {showLeftPanel && (
-          <aside className="w-72 shrink-0 bg-white border-r border-slate-200 flex flex-col overflow-y-auto p-3.5 space-y-4">
+          <aside className="w-64 shrink-0 bg-white border-r border-slate-200 flex flex-col overflow-y-auto p-3.5 space-y-4">
             {/* 上传与 AI 提取 */}
             <div className="space-y-2.5">
               <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
@@ -697,7 +697,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
         )}
 
         {/* 中栏：报关单表头 + 商品明细 + 实时税费速览 */}
-        <main className="flex-1 overflow-y-auto p-4 space-y-4 bg-slate-50">
+        <main className="flex-1 min-w-0 overflow-y-auto p-4 space-y-4 bg-slate-50">
           {/* 一、报关单表头区 */}
           <section className="bg-white rounded-xl border border-slate-200 p-4 space-y-3.5">
             <div className="flex items-center justify-between border-b border-slate-100 pb-2">
@@ -753,8 +753,8 @@ export const Workspace: React.FC<WorkspaceProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
-              <div className="md:col-span-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-4 gap-3.5 text-xs">
+              <div className="sm:col-span-2">
                 <label className="block text-slate-600 mb-1">境内收发货人 *</label>
                 <input
                   data-field="header.domesticConsignee"
@@ -793,7 +793,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                 </select>
               </div>
 
-              <div className="md:col-span-2">
+              <div className="sm:col-span-2">
                 <label className="block text-slate-600 mb-1">境外收发货人 *</label>
                 <input
                   data-field="header.overseasConsignor"
@@ -1386,40 +1386,61 @@ export const Workspace: React.FC<WorkspaceProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
-              <div className="bg-slate-800/80 rounded-lg p-2.5">
-                <div className="text-slate-200">总货值 ({dec.currency})</div>
-                <div className="font-mono font-bold text-sm mt-0.5">
-                  {taxResult.totalGoodsValueForeign.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
+            {dec.direction === 'import' ? (
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+                <div className="bg-slate-800/80 rounded-lg p-2.5">
+                  <div className="text-slate-200">总货值 ({dec.currency})</div>
+                  <div className="font-mono font-bold text-sm mt-0.5">
+                    {taxResult.totalGoodsValueForeign.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
+                  </div>
+                </div>
+                <div className="bg-slate-800/80 rounded-lg p-2.5">
+                  <div className="text-slate-200">海关完税总价 (CNY)</div>
+                  <div className="font-mono font-bold text-sm mt-0.5">
+                    ¥ {taxResult.totalDutiableValueCny.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
+                  </div>
+                </div>
+                <div className="bg-slate-800/80 rounded-lg p-2.5">
+                  <div className="text-slate-200">关税 / 消费税</div>
+                  <div className="font-mono font-bold text-sm text-amber-300 mt-0.5">
+                    ¥ {taxResult.totalDuty.toFixed(2)} / ¥ {taxResult.totalConsumptionTax.toFixed(2)}
+                  </div>
+                </div>
+                <div className="bg-slate-800/80 rounded-lg p-2.5">
+                  <div className="text-slate-200">进口增值税</div>
+                  <div className="font-mono font-bold text-sm text-sky-300 mt-0.5">
+                    ¥ {taxResult.totalVat.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
+                  </div>
+                </div>
+                <div className="bg-emerald-950/80 border border-emerald-700/60 rounded-lg p-2.5">
+                  <div className="text-emerald-300">预计税费合计 ({taxResult.comprehensiveTaxRate}%)</div>
+                  <div className="font-mono font-bold text-base text-emerald-400 mt-0.5">
+                    ¥ {taxResult.totalTax.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
+                  </div>
                 </div>
               </div>
-              <div className="bg-slate-800/80 rounded-lg p-2.5">
-                <div className="text-slate-200">
-                  {dec.direction === 'import' ? '海关完税总价 (CNY)' : '参考离岸价 (CNY)'}
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div className="bg-slate-800/80 rounded-lg p-2.5">
+                  <div className="text-slate-200">出口成交总货值 ({dec.currency})</div>
+                  <div className="font-mono font-bold text-sm mt-0.5">
+                    {taxResult.totalGoodsValueForeign.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
+                  </div>
                 </div>
-                <div className="font-mono font-bold text-sm mt-0.5">
-                  ¥ {taxResult.totalDutiableValueCny.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
+                <div className="bg-slate-800/80 rounded-lg p-2.5">
+                  <div className="text-slate-200">折合人民币离岸参考 (CNY)</div>
+                  <div className="font-mono font-bold text-sm text-amber-300 mt-0.5">
+                    ¥ {taxResult.totalDutiableValueCny.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
+                  </div>
                 </div>
-              </div>
-              <div className="bg-slate-800/80 rounded-lg p-2.5">
-                <div className="text-slate-200">关税 / 消费税</div>
-                <div className="font-mono font-bold text-sm text-amber-300 mt-0.5">
-                  ¥ {taxResult.totalDuty.toFixed(2)} / ¥ {taxResult.totalConsumptionTax.toFixed(2)}
-                </div>
-              </div>
-              <div className="bg-slate-800/80 rounded-lg p-2.5">
-                <div className="text-slate-200">进口增值税</div>
-                <div className="font-mono font-bold text-sm text-sky-300 mt-0.5">
-                  ¥ {taxResult.totalVat.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
-                </div>
-              </div>
-              <div className="bg-emerald-950/80 border border-emerald-700/60 rounded-lg p-2.5">
-                <div className="text-emerald-300">预计税费合计 ({taxResult.comprehensiveTaxRate}%)</div>
-                <div className="font-mono font-bold text-base text-emerald-400 mt-0.5">
-                  ¥ {taxResult.totalTax.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
+                <div className="bg-emerald-950/80 border border-emerald-700/60 rounded-lg p-2.5">
+                  <div className="text-emerald-300">出口征免税提示</div>
+                  <div className="text-xs text-emerald-100 mt-1">
+                    一般贸易出口通常免征出口关税，以实际 FOB 离岸价办理退税核算
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
           </section>
         </main>
 

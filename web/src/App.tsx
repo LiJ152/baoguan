@@ -19,11 +19,13 @@ import { HsAssistant } from './pages/HsAssistant';
 import { TaxCalculator } from './pages/TaxCalculator';
 import { Settings } from './pages/Settings';
 import { MentorDrawer } from './components/MentorDrawer';
+import { HsQuizLab } from './components/HsQuizLab';
 
 type NavTab =
   | 'map'
   | 'training'
   | 'random_drill'
+  | 'hs_quiz'
   | 'knowledge'
   | 'tools'
   | 'free_workspace'
@@ -42,6 +44,7 @@ export const App: React.FC = () => {
   const [toolSubTab, setToolSubTab] = useState<ToolSubTab>('hs');
   const [activeLessonId, setActiveLessonId] = useState<string>('lesson-1');
   const [drillNonce, setDrillNonce] = useState<number>(1);
+  const [drillFocusCategory, setDrillFocusCategory] = useState<string | undefined>(undefined);
   const [knowledgeSubTab, setKnowledgeSubTab] = useState<'guide' | 'mistakes'>('guide');
   const [activeDecId, setActiveDecId] = useState<string | null>(null);
   const [settings, setSettings] = useState<AppSettings | null>(null);
@@ -76,10 +79,15 @@ export const App: React.FC = () => {
     refreshHs();
   };
 
-  const handleStartRandomDrill = () => {
+  const handleStartRandomDrill = (focusCategory?: string) => {
+    setDrillFocusCategory(focusCategory);
     setDrillNonce((n) => n + 1);
     setTab('random_drill');
     refreshHs();
+  };
+
+  const handleStartHsQuiz = () => {
+    setTab('hs_quiz');
   };
 
   const handleOpenFreeWorkspace = (id: string) => {
@@ -120,7 +128,7 @@ export const App: React.FC = () => {
 
           <nav className="flex items-center gap-1.5">
             {[
-              { id: 'map', label: '闯关实训', icon: GraduationCap, activeIds: ['map', 'training', 'random_drill'] },
+              { id: 'map', label: '闯关实训', icon: GraduationCap, activeIds: ['map', 'training', 'random_drill', 'hs_quiz'] },
               { id: 'knowledge', label: '速查与错题本', icon: BookOpenCheck, activeIds: ['knowledge'] },
               { id: 'tools', label: '实用工具', icon: Wrench, activeIds: ['tools', 'free_workspace'] },
             ].map((item) => {
@@ -133,9 +141,9 @@ export const App: React.FC = () => {
                     setTab(item.id as NavTab);
                     if (item.id === 'tools') refreshHs();
                   }}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition-all ${
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition-colors duration-100 ${
                     active
-                      ? 'bg-white/20 text-white shadow-inner ring-1 ring-white/25'
+                      ? 'bg-white/20 !text-white shadow-inner ring-1 ring-white/25'
                       : 'text-blue-100 hover:text-white hover:bg-white/10'
                   }`}
                 >
@@ -169,8 +177,20 @@ export const App: React.FC = () => {
           <LearningMap
             onStartLesson={handleStartLesson}
             onStartRandomDrill={handleStartRandomDrill}
+            onStartHsQuiz={handleStartHsQuiz}
             onOpenKnowledge={(sub) => {
               setKnowledgeSubTab(sub || 'guide');
+              setTab('knowledge');
+            }}
+            onNotify={notify}
+          />
+        )}
+
+        {tab === 'hs_quiz' && (
+          <HsQuizLab
+            onBackToMap={() => setTab('map')}
+            onOpenMistakes={() => {
+              setKnowledgeSubTab('mistakes');
               setTab('knowledge');
             }}
             onNotify={notify}
@@ -193,6 +213,7 @@ export const App: React.FC = () => {
           <TrainingLab
             key={`drill-${drillNonce}`}
             isRandomDrill
+            drillFocusCategory={drillFocusCategory}
             hsLibrary={hsLibrary}
             onBackToMap={() => setTab('map')}
             onGoNextLesson={handleStartLesson}
@@ -206,6 +227,7 @@ export const App: React.FC = () => {
             initialTab={knowledgeSubTab}
             onRetryLesson={handleStartLesson}
             onStartRandomDrill={handleStartRandomDrill}
+            onStartHsQuiz={handleStartHsQuiz}
             onNotify={notify}
           />
         )}
@@ -274,9 +296,9 @@ export const App: React.FC = () => {
       {/* 随身报关老师傅抽屉 */}
       <MentorDrawer context={tab === 'training' || tab === 'random_drill' ? mentorContext : undefined} />
 
-      {/* 轻量 Toast 提示 */}
+      {/* 轻量 Toast 提示（底部居中悬浮，绝不遮挡顶部操作栏与计时器） */}
       {toast && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 max-w-md">
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-md pointer-events-none">
           <div
             className={`px-4 py-2.5 rounded-xl shadow-lg border text-xs font-medium flex items-center gap-2 ${
               toast.type === 'success'
