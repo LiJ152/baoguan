@@ -3,5 +3,8 @@ dist/
 data/
 uploads/
 .env
+.env.*
+!.env.*.example
+.env.deploy
 *.log
 .DS_Store

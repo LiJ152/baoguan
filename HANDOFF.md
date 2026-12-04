@@ -1,66 +1,74 @@
 # 项目交接与记忆清单（HANDOFF）
 
-> 给另一台电脑的 AI 助手看：开始干活前先读完这份文档，即可完整接上当前项目的定位、进度、用户审美偏好与协作习惯。
+> 给另一台电脑或新会话的 AI 助手：开始干活前先读完本文件与根目录的 `AGENTS.md`，即可无缝接上当前项目定位、全部功能进度、架构决策、协作习惯与后续计划。
 
 ---
 
-## 1. 产品定位与演进背景
+## 1. 产品定位与基础架构
 
 - **项目名称**：通关学院 — 海关报关新手过渡实训平台
-- **核心目标**：帮助外贸/报关新手在正式操作「中国国际贸易单一窗口」之前，通过高仿真外贸单据（商业发票/装箱单/提单）、分步实操录单、自动阅卷、随机错单找茬、口诀速查与错题本、AI 报关老师傅答疑，安全度过新手期；同时保留「自由制单练习」方便平滑过渡到真实业务。
-- **技术栈与环境要求**：
-  - **Node.js 24+**（强依赖 Node 24 原生 `node:sqlite`，无 C++ 编译依赖）
-  - 后端：Express 5 + TypeScript，监听 `8787` 端口（避开 Windows Hyper-V/WSL2 保留端口段），本地数据存在 `data/customs.db`
-  - 前端：React + Vite + Tailwind CSS，开发端口 `5173`（自动代理 `/api` 和 `/uploads` 到 `8787`）
-  - AI 能力：支持 Google Gemini 原生协议及 OpenAI 兼容协议（DeepSeek / 豆包 / 通义千问等），未配置 API Key 时自动离线兜底。
+- **GitHub 仓库**：`https://github.com/LiJ152/baoguan`（公开仓库，`main` 分支）
+- **核心定位**：极简双入口实训与审单工作台——
+  1. **入口一：新手按顺序练单**：8 大阶梯真实外贸单证仿真关 + 实时 22 条海关审单体检 + 海关电子回执与模拟税单；
+  2. **入口二：传我的真单子（AI 带着填 & 审单）**：上传真实发票/箱单/提单，AI 识别一键回填、自动联动汇率与 HS 税率/法定单位、规则+AI 双轨复核、草单预览打印与单一窗口 Excel 导出；
+  3. **多用户团队版 + 管理员控制台**：支持首次激活管理员无缝继承老数据、开放自助注册、多账号全数据隔离、全员进度看板与管理员托管 DeepSeek API Key（不泄露密钥、可控每日限额）。
+- **技术栈与端口**：
+  - **Node.js 24+**（使用原生 `node:sqlite`，零 C++ 原生编译依赖）
+  - 后端：Express 5 + TypeScript，默认监听 `127.0.0.1:8787`，数据存在 `data/customs.db`（已被 `.gitignore` 忽略）
+  - 前端：React 19 + Vite 6 + Tailwind CSS v4，开发端口 `5173`（代理 `/api` 与 `/uploads` 到 `8787`），生产构建输出至 `dist/web` 由后端托管
+  - 字体：本地离线打包 `@fontsource/plus-jakarta-sans` + `@fontsource/noto-sans-sc` + `@fontsource/jetbrains-mono`
+  - 桌面一键启动：根目录 `launch.ps1` + `start.bat`（支持端口检测秒开、冷启动自动检查构建并弹出浏览器），用户本机桌面有快捷方式 `D:\桌面\通关学院.lnk`
 
 ---
 
-## 2. 已完成的核心功能与当前进度
+## 2. 已落地核心功能清单（截至当前版本）
 
-### 核心业务与引擎（`shared/` & `server/`）
-- **22+ 条中国海关审单硬规则**（`shared/rules/auditEngine.ts`）：毛净重校验、单价总价一致、三单一致、FOB/CIF 运保费逻辑、10 位 HS 编码格式、255 字节规范申报检查、木箱 IPPC / 锂电池 / 品牌 / 旧机电等高频风险词提醒。
-- **税费试算引擎**（`shared/tax/taxCalculator.ts`）：完税价格、关税、从价/从量/复合消费税、进口增值税计算（已修复同币制运费汇率优先采用报关单自定义汇率的问题）。
-- **8 大阶梯仿真实操关卡 + DeepSeek 无限行业定制出题官**（`lessons.ts`、`aiService.ts`、`AiLessonGeneratorModal.tsx`）：除 8 个阶梯关卡外，支持输入任意行业/货品由 DeepSeek 实时生成英文商业发票+运单+带坑报关单直接进实操台，并配备商品「AI 拟要素」与「随附单证清单核对」。
-- **通关全景课 + 52 条外贸单证英文词典 + 10 大口岸突发应急演练**（`shared/training/learningLibrary.ts`、`KnowledgeGuide.tsx`、`CrisisDrillLab.tsx`）：进/出口 7 步交互全景课、单证英文缩略语秒搜、10 大突发场景处置流程与一键复制客户沟通话术。
-- **海关电子回执仿真与模拟税单**（`shared/training/customsReceipt.ts`）：交卷模拟电子口岸审单流程，输出退单整改 / 布控核查 / 海关放行电子印章、制单计时效率评级与《模拟海关进口税款专用缴款书》。
-- **HS 商品归类快训营**（`shared/training/hsQuizBank.ts`、`web/src/components/HsQuizLab.tsx`）：16 道真实高频情景归类题，即选即析《归类总规则》，错题自动入错题本。
-- **5 维能力雷达、连续打卡、结业证书与跨电脑脱敏存档**（`AbilityRadarCard.tsx`、`CertificateModal.tsx`、`Settings.tsx`）：动态评估 5 维得分与薄弱项一键特训、连续打卡天数统计、全通关可打印结业证书、设置页一键导出/导入脱敏 `.json` 学习存档（严格剔除 API Key）。
-- **双轨自动阅卷与定向错单找茬**（`shared/training/gradingEngine.ts`、`shared/training/faultInjector.ts`）。
-- **26 个报关单核心栏位大白话教学口诀**（`shared/training/fieldGuides.ts`，含价格申报三项确认）。
-- **辅助实用工具**：HS 归类助手、单据解析（PDF/图片/Excel）、单一窗口格式 3 工作表 Excel 导出、自由制单练习工作台。
-- **自动化测试**：5 个测试套件共 22/22 全部通过。
-- **实操台交互体验升级（已完成）**：
-  - 右侧点输入框 ↔ 左侧单据自动翻页、琥珀金高亮对应来源行，练习模式支持「填入右侧 ↗」一键清洗回填（大考模式自动关闭防作弊）。
-  - 实时 22 条海关硬规则边填边检：输入框下方行内红/黄灯提示 + 底部可展开「实时审单体检」药丸（不剧透关卡标准答案）。
-  - 步骤条进度雷达（待填数/绿勾）+「下一待填」快捷跳转 + 商品总价一键对齐 + `sessionStorage` 草稿防丢 + `Ctrl + Enter` 快捷交卷。
+### A. 团队版多用户系统、权限隔离与管理后台（最新）
+- **安全认证与会话**（`server/db/userStore.ts`、`server/middleware/auth.ts`、`server/routes/auth.ts`）：
+  - `scrypt` 随机盐密码哈希 + `timingSafeEqual` 校验；
+  - `user_sessions` 仅存 SHA-256 token 哈希，前端走 `HttpOnly; SameSite=Lax` Cookie（支持 7 天 / 30 天免登录，HTTPS 下可配 `COOKIE_SECURE=true`）；
+  - 首次启用无用户时，登录页自动进入「创建第一位管理员主账号」，以固定 `DEFAULT_ADMIN_USER_ID = 'user-admin'` 无缝接管原有历史进度、错题本、报关单与 DeepSeek 配置。
+- **全库多用户数据严格隔离**（`server/db/database.ts`）：
+  - `declarations`、`training_progress`（联合主键 `user_id, lesson_id`）、`training_submissions`、`mistake_book`（联合主键 `user_id, id`）、`hs_quiz_attempts` 全部按 `user_id` 隔离，含老库自动平滑迁移逻辑；
+  - `hs_library` 为团队共享常用商品编码库（全员可查可加，仅管理员可删除）。
+- **DeepSeek API 密钥托管与防刷配额**：
+  - 普通学员调用 `GET /api/settings` 拿到严格脱敏视图（`apiKey` 永远为空），无法读取或修改管理员密钥；
+  - 后端所有 AI 接口统一经 `enforceAiQuota` 校验共享开关与每日调用次数上限（默认 30 次/天，管理员不限），调用记录入 `ai_usage_logs`。
+- **前端账号闭环**（`AuthPage.tsx`、`ProfilePage.tsx`、`AdminPanel.tsx`、`Settings.tsx`、`App.tsx`）：
+  - 紧凑一屏登录/注册/初始化页；
+  - 右上角个人头像菜单 + 个人中心（改资料、改密码自动踢其他设备、活跃会话管理、按当前用户导出/导入脱敏学习存档）；
+  - 管理员「团队管理」控制台：全局运营统计、开放注册/全员共享 AI/默认日限额策略条、全员通关进度与 AI 用量表、手动开号/编辑/重置密码/停用强踢下线/删除。
 
-### 前端界面与最近三轮深度视觉优化（`web/`）
-1. **结构重构（解决界面杂乱）**：
-   - 顶栏精简为 3 主入口（`闯关实训`、`速查与错题本`、`实用工具`）+ 右侧 `设置`。
-   - 实操界面采用**黄金两栏**（左 42% 仿真纸质单据台 + 右 58% 三步引导：`1. 表头信息` / `2. 商品与申报` / `3. 批改成绩单`），待填栏位自动淡蓝框高亮。
-2. **视觉层级升级（解决“白茫茫无主次”）**：
-   - 确立**深海蓝渐变顶栏 & Hero 看板 + 琥珀金强调色 + 立体微点阵单据桌面（`.doc-desk-bg`）+ 卡片投影（`.card-elevated`）**设计体系。
-   - 关卡卡片统一左侧彩色状态条，主次分明。
-3. **本地离线 Google Fonts 与全站字阶清晰度彻底重构**：
-   - 使用 `@fontsource/plus-jakarta-sans` + `@fontsource/noto-sans-sc`（思源黑体）+ `@fontsource/jetbrains-mono` 直接打包进本地项目，**100% 离线秒开、彻底告别外网字体加载失败**。
-   - `html` 恢复标准 `16px`，Tailwind v4 `@theme` 将全局小提示字阶 `text-xs` 抬升至 `13px`、`text-sm` 抬升至 `15px`、`text-base` 为 `16px`，等宽数字启用 `tabular-nums`。
-   - 全站 18 个页面与弹窗清零所有 `10/11px` 蚂蚁字及发虚浅灰 `slate-400/500`，同步优化口诀气泡、草单预览与 AI 老师傅（适配 DeepSeek 长篇回复）阅读体验。
+### B. 实训核心、真单工作台与辅助工具
+- **8 大阶梯实战关卡 + 随机/定向找茬 + DeepSeek 无限行业出题**（`shared/training/lessons.ts`、`faultInjector.ts`、`aiService.ts`、`AiLessonGeneratorModal.tsx`）
+- **实操台交互体验**（`TrainingLab.tsx`、`SimulatedDocViewer.tsx`、`docFieldMatcher.ts`）：
+  - 右侧聚焦 ↔ 左侧单据自动翻页琥珀金高亮与一键清洗回填（大考禁用）；
+  - 实时 22 条硬规则边填边检、底部体检药丸、随附单证自动推导（默认折叠）、交卷自动回顶出电子回执与模拟税单（`customsReceipt.ts`）。
+- **真单工作台实战增强**（`Workspace.tsx`、`Dashboard.tsx`、`excelExporter.ts`）：
+  - 上传发票/箱单/提单 DeepSeek 真实识单；
+  - 一键回填自动联动币制汇率与运保费币制、自动匹配本地 HS 库带出关税率/增值税率/监管条件/法定单位、正则兜底提取 18 位社会信用代码；
+  - 草单预览打印、单一窗口 3 工作表 Excel 导出、台账本地北京时间显示。
+- **知识库与专项快训**：通关 7 步全景课、52 条外贸英文词典、26 栏位口诀、16 题 HS 归类快训营、10 大口岸突发应急演练（含可复制客户话术）、个人错题本。
 
----
-
-## 3. 用户的审美、产品与协作偏好（重要）
-
-- **沟通风格**：全程用**简体中文 + 通俗大白话**汇报，讲清楚界面变化和实际体验，不要堆砌晦涩代码和术语；改动交付时使用**前后对比表**（`改动项 | 改之前 | 改之后`）。
-- **UI 审美底线**：
-  - 严禁“白茫茫一片、没有主次”；
-  - 严禁字太小、颜色太浅看不清；
-  - 优先保证新手一看就懂、一步一步跟着填，不让新手面对满屏密密麻麻的表单发懵。
-- **开发习惯**：Windows + PowerShell 5.1 环境下注意不要用 `&&` 串联命令，改用 `;` 并检查 `$LASTEXITCODE`。
+### C. 自动化测试基线
+- `npm test`：**6 个测试套件，27/27 全部通过**（`core`、`training`、`docFieldMatcher`、`benchmarkFeatures`、`missingPieces`、`authAndUsers`）。
+- `npx tsc --noEmit`：0 报错；`npm run build`：通过。
 
 ---
 
-## 4. 新电脑快速启动命令
+## 3. 阿里云共存部署只读体检结论（已完成调研，尚未上线）
+
+- 用户已确认后续打算将「通关学院」与「算力撮合平台」挂在同一台阿里云 Ubuntu 22.04 服务器上，使用**独立子域名 + Nginx 转发 + 自动 HTTPS**，绝对不碰撮合平台任何代码、端口和数据库。
+- 只读体检结果（全绿灯）：
+  - 服务器余量充裕（2 核，可用内存 2.5 GB，剩余硬盘 9.5 GB）；
+  - 线上已安装 **Node v24.19.0**（直接原生支持 `node:sqlite`，无需升级 Node）；
+  - 撮合平台运行在独立目录与 `3080` 端口；**`8787` 端口空闲**；
+  - 线上 Nginx 正在运行（已有 `autoeleclink.com` / `autoeleclink.net` 站点），且已装 `certbot` 与 `acme.sh`。
+- 规划上线落点：独立目录 `/opt/baoguan-academy`、独立服务 `baoguan-academy.service`、监听 `127.0.0.1:8787`、独立 Nginx 站点配置 + `certbot` 证书 + `COOKIE_SECURE=true`。
+
+---
+
+## 4. 新电脑快速启动
 
 ```bash
 git clone https://github.com/LiJ152/baoguan.git
@@ -69,14 +77,13 @@ npm install
 npm run dev
 ```
 
-启动后访问：`http://localhost:5173`（后端自动运行在 `http://localhost:3456`）。
-也可以直接双击根目录的 `start.bat` 一键启动。
+- 前端访问：`http://localhost:5173`（后端自动运行在 `http://127.0.0.1:8787`）；
+- Windows 也可直接双击根目录 `start.bat`（或运行 `launch.ps1`）一键拉起并自动打开浏览器；
+- 首次打开按引导创建第一位管理员主账号，之后在管理员「系统与 AI 密钥配置」里填入 DeepSeek / Gemini API Key 即可开启在线 AI。
 
 ---
 
-## 5. 待办与后续可扩展方向
+## 5. 待办与下一步
 
-- [ ] **最新字体与清晰度视觉验收**：Google Fonts 改完后已通过构建，可在浏览器里打开各核心页面做一次最终截图/肉眼确认。
-- [ ] **后续可选方向（按用户需求决定）**：
-  - 若需要多设备同步学习进度与错题本，可增加轻量账号登录（支持多端同时在线）并配合云端部署。
-  - 按需继续扩充更多行业实战关卡（如机电、纺织、跨境电商、加工贸易等）。
+- [ ] **阿里云正式上线**：待用户确定具体二级域名（如 `baoguan.autoeleclink.com`）并配好 DNS A 记录后，补齐本项目 `deploy/` 一键部署脚本并上线（绝不提交 `.env.deploy` 或任何密钥/IP）。
+- [ ] **真实单据深度磨合**：后续拿到真实业务发票/箱单/提单后，持续录入公司常用 HS 编码库并按实测微调提取与审单体验。
