@@ -282,7 +282,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
                           )}
                         </div>
                         <div className="text-xs text-slate-600 mt-1">
-                          合规分 {summary.score} · 更新于 {dec.updatedAt.slice(0, 16).replace('T', ' ')}
+                          合规分 {summary.score} · 更新于{' '}
+                          {new Date(dec.updatedAt).toLocaleString('zh-CN', {
+                            year: 'numeric',
+                            month: '2-digit',
+                            day: '2-digit',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                            hour12: false,
+                          })}
                         </div>
                       </div>
                     )}

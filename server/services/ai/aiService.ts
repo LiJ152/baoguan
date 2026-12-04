@@ -270,6 +270,7 @@ export async function extractDocumentWithAi(
   "summary": "一句话总结单据类型与提取情况",
   "header": {
     "domesticConsignee": "",
+    "domesticCreditCode": "18位统一社会信用代码(如单据中出现)",
     "overseasConsignor": "",
     "blNo": "",
     "contractNo": "",
@@ -344,9 +345,18 @@ export async function extractDocumentWithAi(
         ? 'billOfLading'
         : 'invoice';
 
+  const headerPatch: Partial<Declaration> = { ...(parsedJson.header || {}) };
+  // 双保险：若原单据文本中出现 18 位统一社会信用代码但模型漏提，自动正则补齐
+  if (!headerPatch.domesticCreditCode?.trim() && parsed.extractedText) {
+    const creditMatch = parsed.extractedText.match(/\b(9[123]\d{6}[0-9A-HJ-NPQRTUWXY]{10})\b/i);
+    if (creditMatch) {
+      headerPatch.domesticCreditCode = creditMatch[1].toUpperCase();
+    }
+  }
+
   return {
     mode: 'live_ai',
-    headerPatch: parsedJson.header || {},
+    headerPatch,
     items: parsedJson.items || [],
     crossCheck: parsedJson.docSnapshot ? { [ccKey]: parsedJson.docSnapshot } : undefined,
     rawSummary: parsedJson.summary || `已完成「${parsed.fileName}」智能解析`,

@@ -150,7 +150,7 @@ export const SimulatedDocViewer: React.FC<SimulatedDocViewerProps> = ({
               onClick={() => setActiveIdx(idx)}
               className={`relative inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
                 active
-                  ? 'bg-[#0f294a] text-white shadow-sm'
+                  ? 'bg-[#0f294a] text-white! shadow-sm'
                   : 'bg-white/95 text-slate-700 border border-slate-300/80 hover:bg-white hover:text-slate-900'
               }`}
             >

@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useMemo, useState } from 'react';
+﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -111,12 +111,19 @@ export const TrainingLab: React.FC<TrainingLabProps> = ({
   const [checkedDocs, setCheckedDocs] = useState<Record<string, boolean>>({});
   const [attachedDocsOpen, setAttachedDocsOpen] = useState(false);
   const [aiSpecLoadingIdx, setAiSpecLoadingIdx] = useState<number | null>(null);
+  const rightScrollRef = useRef<HTMLDivElement | null>(null);
 
   // 分步交互状态
   const [step, setStep] = useState<LabStep>('header');
   const [showTooltips, setShowTooltips] = useState(true);
   const [revealedHints, setRevealedHints] = useState(0);
   const [briefExpanded, setBriefExpanded] = useState(true);
+
+  useEffect(() => {
+    if (step === 'result' && rightScrollRef.current) {
+      rightScrollRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [step, report?.gradedAt]);
 
   // 老师傅点评
   const [mentorComment, setMentorComment] = useState('');
@@ -633,7 +640,7 @@ export const TrainingLab: React.FC<TrainingLabProps> = ({
                     onClick={() => setStep(s.id as LabStep)}
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-semibold whitespace-nowrap shrink-0 transition-colors duration-100 ${
                       active
-                        ? 'bg-[#0f294a] !text-white shadow-sm'
+                        ? 'bg-[#0f294a] text-white! shadow-sm'
                         : 'bg-transparent text-slate-800 hover:text-slate-950 hover:bg-white'
                     }`}
                   >
@@ -696,6 +703,7 @@ export const TrainingLab: React.FC<TrainingLabProps> = ({
 
           {/* 步骤内容滚动区（统一捕获表单焦点，实现右侧点哪格左侧高亮哪行） */}
           <div
+            ref={rightScrollRef}
             className="flex-1 overflow-y-auto px-6 py-5"
             onFocusCapture={(e) => {
               const target = e.target as HTMLElement | null;

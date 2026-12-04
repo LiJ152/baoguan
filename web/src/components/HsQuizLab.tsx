@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+﻿import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -137,7 +137,7 @@ export const HsQuizLab: React.FC<HsQuizLabProps> = ({
             onClick={() => setTopic(t.id)}
             className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors duration-100 ${
               topic === t.id
-                ? 'bg-[#0f294a] !text-white shadow-sm'
+                ? 'bg-[#0f294a] text-white! shadow-sm'
                 : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
             }`}
           >

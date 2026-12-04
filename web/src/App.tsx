@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+﻿import React, { useEffect, useState } from 'react';
 import {
   GraduationCap,
   BookOpenCheck,
@@ -182,7 +182,7 @@ export const App: React.FC = () => {
                   }}
                   className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition-colors duration-100 ${
                     active
-                      ? 'bg-white/20 !text-white shadow-inner ring-1 ring-white/25'
+                      ? 'bg-white/20 text-white! shadow-inner ring-1 ring-white/25'
                       : 'text-blue-100 hover:text-white hover:bg-white/10'
                   }`}
                 >

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+﻿import React, { useEffect, useState } from 'react';
 import { Sparkles, X, Loader2, ArrowRight, Globe2 } from 'lucide-react';
 import { Declaration, DeclarationDirection } from '@shared/types/index.js';
 import { TrainingLesson } from '@shared/types/training.js';
@@ -131,7 +131,7 @@ export const AiLessonGeneratorModal: React.FC<AiLessonGeneratorModalProps> = ({
                     onClick={() => setDirection(d.id)}
                     className={`py-2 rounded-xl text-xs font-bold border transition-colors ${
                       direction === d.id
-                        ? 'bg-[#0f294a] !text-white border-[#0f294a]'
+                        ? 'bg-[#0f294a] text-white! border-[#0f294a]'
                         : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
                     }`}
                   >

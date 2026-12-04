@@ -245,38 +245,66 @@ export const Workspace: React.FC<WorkspaceProps> = ({
         return { ...prev, crossCheck: mergedCrossCheck };
       }
 
-      // 合并非空表头字段
+      // 合并非空表头字段，并自动联动汇率与运保币制（避免 EUR 单据错用 USD 汇率算错税）
       const nextHeader: Partial<Declaration> = {};
       for (const [k, v] of Object.entries(headerPatch)) {
         if (v !== '' && v !== null && v !== undefined && v !== 0) {
           (nextHeader as Record<string, unknown>)[k] = v;
         }
       }
+      const nextCurrency = String(nextHeader.currency || prev.currency || 'USD').toUpperCase();
+      if (nextHeader.currency && nextCurrency !== prev.currency) {
+        const mappedRate = settings?.defaultCurrencyRates?.[nextCurrency];
+        if (mappedRate && !nextHeader.exchangeRate) {
+          nextHeader.exchangeRate = mappedRate;
+        }
+        if (!nextHeader.freightCurrency) nextHeader.freightCurrency = nextCurrency;
+        if (!nextHeader.insuranceCurrency) nextHeader.insuranceCurrency = nextCurrency;
+      }
 
       const mappedItems: DeclarationItem[] =
         items && items.length > 0
-          ? items.map((it, idx) => ({
-              id: `item-ai-${Date.now()}-${idx}`,
-              itemNo: idx + 1,
-              hsCode: it.hsCode || '',
-              name: it.name || '待确认品名',
-              enName: it.enName || '',
-              specModel: it.specModel || '',
-              qty: Number(it.qty) || 1,
-              unit: it.unit || '件',
-              legalQty1: Number(it.legalQty1 || it.qty) || 1,
-              legalUnit1: it.legalUnit1 || '千克',
-              unitPrice: Number(it.unitPrice) || 0,
-              totalPrice: Number(it.totalPrice) || 0,
-              currency: it.currency || (nextHeader.currency as string) || prev.currency,
-              netWeight: Number(it.netWeight) || 0,
-              originCountry: it.originCountry || (prev.direction === 'import' ? prev.originOrDestCountry : '中国'),
-              destinationCountry: it.destinationCountry || (prev.direction === 'import' ? '中国' : prev.originOrDestCountry),
-              dutyMode: '照章征税',
-              mfnDutyRate: Number(it.mfnDutyRate) || 0,
-              vatRate: Number(it.vatRate ?? 13),
-              aiConfidence: it.aiConfidence,
-            }))
+          ? items.map((it, idx) => {
+              const cleanHs = String(it.hsCode || '').replace(/\s+/g, '');
+              const matchedHs = hsLibrary.find((h) => h.hsCode === cleanHs);
+              const qtyNum = Number(it.qty) || 1;
+              const unitStr = it.unit || matchedHs?.legalUnit1 || '件';
+              const legalUnit1 = matchedHs?.legalUnit1 || it.legalUnit1 || '千克';
+              const isWeightLegalUnit = /千克|公斤|克|KG/i.test(legalUnit1);
+              const computedLegalQty1 = isWeightLegalUnit
+                ? Number(it.netWeight || it.legalQty1 || qtyNum) || 1
+                : qtyNum;
+              const cTaxRate = matchedHs?.consumptionTaxRate ?? Number(it.consumptionTaxRate || 0);
+              return {
+                id: `item-ai-${Date.now()}-${idx}`,
+                itemNo: idx + 1,
+                hsCode: cleanHs,
+                name: it.name || matchedHs?.name || '待确认品名',
+                enName: it.enName || matchedHs?.enName || '',
+                specModel: it.specModel || '',
+                qty: qtyNum,
+                unit: unitStr,
+                legalQty1: computedLegalQty1,
+                legalUnit1,
+                legalUnit2: matchedHs?.legalUnit2 || it.legalUnit2 || '',
+                unitPrice: Number(it.unitPrice) || 0,
+                totalPrice: Number(it.totalPrice) || 0,
+                currency: it.currency || nextCurrency,
+                netWeight: Number(it.netWeight) || 0,
+                originCountry:
+                  it.originCountry || (prev.direction === 'import' ? String(nextHeader.originOrDestCountry || prev.originOrDestCountry) : '中国'),
+                destinationCountry:
+                  it.destinationCountry || (prev.direction === 'import' ? '中国' : String(nextHeader.originOrDestCountry || prev.originOrDestCountry)),
+                dutyMode: '照章征税',
+                mfnDutyRate: matchedHs ? matchedHs.mfnDutyRate : Number(it.mfnDutyRate) || 0,
+                vatRate: matchedHs ? matchedHs.vatRate : Number(it.vatRate ?? 13),
+                consumptionTaxRate: cTaxRate,
+                consumptionTaxMode: cTaxRate > 0 ? 'ad_valorem' : 'none',
+                regulatoryConditions: matchedHs?.regulatoryConditions || it.regulatoryConditions || '',
+                quarantineCategories: matchedHs?.quarantineCategories || it.quarantineCategories || '',
+                aiConfidence: it.aiConfidence,
+              };
+            })
           : prev.items;
 
       return {
@@ -1072,7 +1100,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                 />
               </div>
 
-              <div className="md:col-span-4">
+              <div className="sm:col-span-2 2xl:col-span-4">
                 <label className="block text-slate-600 mb-1">标记唛码及备注（木包装 IPPC、危包证号、减免说明等）</label>
                 <input
                   value={dec.marksAndRemarks}

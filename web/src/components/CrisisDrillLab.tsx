@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+﻿import React, { useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -92,7 +92,7 @@ export const CrisisDrillLab: React.FC<CrisisDrillLabProps> = ({ onBackToMap, onN
                 onClick={() => setActiveIdx(idx)}
                 className={`w-full text-left p-3.5 rounded-xl border transition-colors ${
                   active
-                    ? 'bg-[#0f294a] !text-white border-[#0f294a] shadow-md'
+                    ? 'bg-[#0f294a] text-white! border-[#0f294a] shadow-md'
                     : 'bg-white text-slate-900 border-slate-200 hover:bg-slate-50'
                 }`}
               >
