@@ -221,12 +221,89 @@ export interface CompanyProfile {
   remarks?: string;
 }
 
+export interface TeamPolicySettings {
+  allowSelfRegister: boolean; // 是否允许访客自助注册
+  shareAiWithLearners: boolean; // 是否允许普通学员共用管理员托管的 AI 接口
+  defaultDailyAiLimit: number; // 普通学员默认每日 AI 调用上限（0 表示不限）
+}
+
 export interface AppSettings {
   ai: AiSettings;
   defaultCurrencyRates: Record<string, number>;
   defaultEntryPort: string;
   defaultDeclarePort: string;
   companyProfiles: CompanyProfile[];
+  teamPolicy?: TeamPolicySettings;
+  // 运行时只读元信息（前端用于展示，不泄露真实 API Key）
+  aiConfigured?: boolean;
+  aiManagedByAdmin?: boolean;
+  myAiUsageToday?: number;
+  myAiDailyLimit?: number;
+}
+
+// ==========================================
+// 用户账号、角色权限与团队管理类型
+// ==========================================
+
+export type UserRole = 'admin' | 'learner';
+export type UserStatus = 'active' | 'disabled';
+
+export interface PublicUser {
+  id: string;
+  username: string;
+  displayName: string;
+  email: string;
+  department: string;
+  role: UserRole;
+  status: UserStatus;
+  avatarColor: string;
+  aiDailyLimit: number; // 0 = 跟随全局默认限额，-1 = 不限
+  createdAt: string;
+  updatedAt: string;
+  lastLoginAt?: string;
+}
+
+export interface UserSessionInfo {
+  id: string;
+  userAgent: string;
+  createdAt: string;
+  lastSeenAt: string;
+  expiresAt: string;
+  isCurrent: boolean;
+}
+
+export interface AuthBootstrapState {
+  hasAdmin: boolean;
+  allowSelfRegister: boolean;
+  authenticated: boolean;
+  user: PublicUser | null;
+  aiConfigured: boolean;
+}
+
+export interface AdminUserSummary extends PublicUser {
+  passedLessons: number;
+  totalLessons: number;
+  averageScore: number;
+  totalSubmissions: number;
+  unmasteredMistakes: number;
+  declarationsCount: number;
+  aiUsageToday: number;
+  aiUsageTotal: number;
+  effectiveAiDailyLimit: number;
+}
+
+export interface AdminOverviewStats {
+  totalUsers: number;
+  activeUsers: number;
+  disabledUsers: number;
+  adminCount: number;
+  avgPassedLessons: number;
+  totalLessons: number;
+  totalSubmissions: number;
+  aiUsageToday: number;
+  aiUsageTotal: number;
+  aiConfigured: boolean;
+  teamPolicy: TeamPolicySettings;
 }
 
 // ==========================================

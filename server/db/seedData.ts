@@ -19,6 +19,11 @@ export const INITIAL_SETTINGS: AppSettings = {
   defaultCurrencyRates: { ...DEFAULT_CURRENCY_RATES },
   defaultEntryPort: '2200 上海海关',
   defaultDeclarePort: '2225 外港海关',
+  teamPolicy: {
+    allowSelfRegister: true,
+    shareAiWithLearners: true,
+    defaultDailyAiLimit: 30,
+  },
   companyProfiles: [
     {
       id: 'comp-1',

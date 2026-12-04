@@ -1,0 +1,211 @@
+import { afterAll, describe, expect, it } from 'vitest';
+import {
+  db,
+  deleteDeclaration,
+  getDeclarationById,
+  getLessonProgress,
+  getSettings,
+  getTrainingOverview,
+  listDeclarations,
+  listMistakes,
+  recordTrainingSubmission,
+  saveDeclaration,
+  saveLessonDraft,
+  saveSettings,
+} from '../server/db/database.js';
+import {
+  adminDeleteUser,
+  adminResetUserPassword,
+  adminUpdateUser,
+  authenticateUser,
+  changeUserPassword,
+  checkUserAiAccess,
+  createUser,
+  createUserSession,
+  getSessionByToken,
+  getSettingsForUser,
+  hashPassword,
+  recordAiUsage,
+  revokeSessionByToken,
+  verifyPassword,
+} from '../server/db/userStore.js';
+import { getLessonById } from '../shared/training/lessons.js';
+import { gradeLessonSubmission } from '../shared/training/gradingEngine.js';
+
+describe('用户系统、多用户隔离与密钥安全单测', () => {
+  const createdUserIds: string[] = [];
+  const originalSettings = getSettings();
+  const suffix = Date.now().toString(36).slice(-5);
+
+  afterAll(() => {
+    // 清理测试账号及关联数据，确保不污染本机业务数据库
+    for (const uid of createdUserIds) {
+      db.prepare('DELETE FROM user_sessions WHERE user_id = ?').run(uid);
+      db.prepare('DELETE FROM ai_usage_logs WHERE user_id = ?').run(uid);
+      db.prepare('DELETE FROM declarations WHERE user_id = ?').run(uid);
+      db.prepare('DELETE FROM training_progress WHERE user_id = ?').run(uid);
+      db.prepare('DELETE FROM training_submissions WHERE user_id = ?').run(uid);
+      db.prepare('DELETE FROM mistake_book WHERE user_id = ?').run(uid);
+      db.prepare('DELETE FROM hs_quiz_attempts WHERE user_id = ?').run(uid);
+      db.prepare('DELETE FROM users WHERE id = ?').run(uid);
+    }
+    saveSettings(originalSettings);
+  });
+
+  it('密码使用 scrypt 加盐哈希存储并支持严格校验', () => {
+    const h1 = hashPassword('MyPass123!');
+    const h2 = hashPassword('MyPass123!');
+    expect(h1).not.toBe(h2); // 随机盐确保相同密码哈希不同
+    expect(h1.startsWith('scrypt$')).toBe(true);
+    expect(verifyPassword('MyPass123!', h1)).toBe(true);
+    expect(verifyPassword('WrongPass', h1)).toBe(false);
+  });
+
+  it('支持创建管理员与多名普通学员，并拒绝重复账号与弱密码', () => {
+    const admin = createUser({
+      username: `ut_adm_${suffix}`,
+      password: 'Password123',
+      displayName: '测试管理员',
+      role: 'admin',
+    });
+    createdUserIds.push(admin.id);
+
+    const userA = createUser({
+      username: `ut_a_${suffix}`,
+      password: 'Password123',
+      displayName: '学员甲',
+      department: '单证一组',
+      role: 'learner',
+    });
+    createdUserIds.push(userA.id);
+
+    const userB = createUser({
+      username: `ut_b_${suffix}`,
+      password: 'Password123',
+      displayName: '学员乙',
+      department: '单证二组',
+      role: 'learner',
+    });
+    createdUserIds.push(userB.id);
+
+    expect(admin.role).toBe('admin');
+    expect(userA.role).toBe('learner');
+
+    // 大小写不敏感重复拦截
+    expect(() =>
+      createUser({ username: `UT_A_${suffix}`, password: 'Password123' })
+    ).toThrow(/已被占用/);
+
+    // 弱密码拦截
+    expect(() =>
+      createUser({ username: `ut_short_${suffix}`, password: '123' })
+    ).toThrow(/6~64/);
+
+    // 登录校验
+    const authed = authenticateUser(`ut_a_${suffix}`, 'Password123');
+    expect(authed.id).toBe(userA.id);
+    expect(() => authenticateUser(`ut_a_${suffix}`, 'BadPass999')).toThrow(/不正确/);
+  });
+
+  it('不同用户的关卡进度、错题本和报关单草稿严格隔离，禁止跨用户越权', () => {
+    const userA = authenticateUser(`ut_a_${suffix}`, 'Password123');
+    const userB = authenticateUser(`ut_b_${suffix}`, 'Password123');
+
+    const lesson1 = getLessonById('lesson-1')!;
+    // 学员 A 练第 1 关并故意提交错误产生错题
+    saveLessonDraft('lesson-1', lesson1.initialDeclaration, userA.id);
+    const badReport = gradeLessonSubmission(lesson1, lesson1.initialDeclaration);
+    recordTrainingSubmission('lesson-1', lesson1.title, lesson1.initialDeclaration, badReport, false, userA.id);
+
+    // 学员 A 应该有进度和错题；学员 B 必须为 0，完全不串号
+    expect(getLessonProgress('lesson-1', userA.id).progress.attempts).toBeGreaterThanOrEqual(1);
+    expect(listMistakes(userA.id).length).toBeGreaterThan(0);
+    expect(getLessonProgress('lesson-1', userB.id).progress.attempts).toBe(0);
+    expect(listMistakes(userB.id).length).toBe(0);
+    expect(getTrainingOverview(userB.id).totalSubmissions).toBe(0);
+
+    // 学员 A 保存一份真单草稿
+    const decA = saveDeclaration(
+      {
+        ...lesson1.initialDeclaration,
+        id: `dec-iso-${suffix}`,
+        internalNo: `ISO-${suffix}`,
+      },
+      userA.id
+    );
+    expect(listDeclarations({}, userA.id).some((d) => d.id === decA.id)).toBe(true);
+    expect(listDeclarations({}, userB.id).some((d) => d.id === decA.id)).toBe(false);
+    expect(getDeclarationById(decA.id, userB.id)).toBeNull();
+    expect(deleteDeclaration(decA.id, userB.id)).toBe(false);
+    // 禁止学员 B 通过相同 id 覆盖学员 A 的报关单
+    expect(() => saveDeclaration(decA, userB.id)).toThrow(/无权修改/);
+  });
+
+  it('普通学员读取设置严格脱敏（绝不泄露真实 AI API Key），并受日限额约束', () => {
+    const admin = authenticateUser(`ut_adm_${suffix}`, 'Password123');
+    const userA = authenticateUser(`ut_a_${suffix}`, 'Password123');
+
+    // 模拟管理员配了一个密钥和日限额 2 次
+    saveSettings({
+      ...originalSettings,
+      ai: { ...originalSettings.ai, apiKey: 'sk-secret-admin-key-test-12345' },
+      teamPolicy: {
+        allowSelfRegister: true,
+        shareAiWithLearners: true,
+        defaultDailyAiLimit: 2,
+      },
+    });
+
+    const adminView = getSettingsForUser(admin);
+    const learnerView = getSettingsForUser(userA);
+    expect(adminView.ai.apiKey).toBe('sk-secret-admin-key-test-12345');
+    expect(learnerView.ai.apiKey).toBe(''); // 绝对脱敏
+    expect(learnerView.aiConfigured).toBe(true);
+    expect(learnerView.aiManagedByAdmin).toBe(true);
+    expect(learnerView.myAiDailyLimit).toBe(2);
+
+    // 测试 AI 日调用额度拦截
+    expect(checkUserAiAccess(userA).allowed).toBe(true);
+    recordAiUsage(userA.id, 'mentor_chat', 'live_ai');
+    recordAiUsage(userA.id, 'audit_ai', 'live_ai');
+    const blocked = checkUserAiAccess(userA);
+    expect(blocked.allowed).toBe(false);
+    expect(blocked.reason).toContain('已用完');
+    // 管理员不受限额阻塞
+    expect(checkUserAiAccess(admin).allowed).toBe(true);
+  });
+
+  it('会话令牌支持校验、改密踢出其他设备、管理员停用强制下线与删除账号', () => {
+    const admin = authenticateUser(`ut_adm_${suffix}`, 'Password123');
+    const userB = authenticateUser(`ut_b_${suffix}`, 'Password123');
+
+    const s1 = createUserSession(userB.id, { userAgent: 'Device-1' });
+    const s2 = createUserSession(userB.id, { userAgent: 'Device-2' });
+    expect(getSessionByToken(s1.token)?.user.id).toBe(userB.id);
+    expect(getSessionByToken(s2.token)?.user.id).toBe(userB.id);
+
+    // 改密后保留 s1，自动踢掉 s2
+    changeUserPassword(userB.id, 'Password123', 'NewPass456', s1.sessionId);
+    expect(getSessionByToken(s1.token)?.user.id).toBe(userB.id);
+    expect(getSessionByToken(s2.token)).toBeNull();
+
+    // 管理员重置密码后踢掉全部会话
+    adminResetUserPassword(userB.id, 'ResetPass789');
+    expect(getSessionByToken(s1.token)).toBeNull();
+    const s3 = createUserSession(userB.id, { userAgent: 'Device-3' });
+    expect(getSessionByToken(s3.token)?.user.id).toBe(userB.id);
+
+    // 管理员停用账号后立即失效且禁止登录
+    adminUpdateUser(admin.id, userB.id, { status: 'disabled' });
+    expect(getSessionByToken(s3.token)).toBeNull();
+    expect(() => authenticateUser(`ut_b_${suffix}`, 'ResetPass789')).toThrow(/停用/);
+
+    // 主动吊销会话 + 管理员安全删除
+    const admSess = createUserSession(admin.id);
+    revokeSessionByToken(admSess.token);
+    expect(getSessionByToken(admSess.token)).toBeNull();
+
+    adminDeleteUser(admin.id, userB.id);
+    expect(() => authenticateUser(`ut_b_${suffix}`, 'ResetPass789')).toThrow(/不正确/);
+  });
+});

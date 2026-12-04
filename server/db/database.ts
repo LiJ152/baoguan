@@ -28,6 +28,8 @@ import {
   INITIAL_SETTINGS,
 } from './seedData.js';
 
+export const DEFAULT_ADMIN_USER_ID = 'user-admin';
+
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 export const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 const DB_PATH = path.join(DATA_DIR, 'customs.db');
@@ -36,10 +38,50 @@ fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
 export const db = new DatabaseSync(DB_PATH);
 
+function tableHasColumn(tableName: string, columnName: string): boolean {
+  const cols = db.prepare(`PRAGMA table_info(${tableName})`).all() as Array<{ name: string }>;
+  return cols.some((c) => c.name === columnName);
+}
+
 function initSchema() {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      username TEXT NOT NULL UNIQUE,
+      display_name TEXT NOT NULL,
+      email TEXT DEFAULT '',
+      department TEXT DEFAULT '',
+      role TEXT NOT NULL DEFAULT 'learner',
+      status TEXT NOT NULL DEFAULT 'active',
+      password_hash TEXT NOT NULL,
+      avatar_color TEXT NOT NULL DEFAULT '#2563eb',
+      ai_daily_limit INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      last_login_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS user_sessions (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      token_hash TEXT NOT NULL UNIQUE,
+      user_agent TEXT DEFAULT '',
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      last_seen_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS ai_usage_logs (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      action TEXT NOT NULL,
+      mode TEXT NOT NULL DEFAULT 'live_ai',
+      created_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS declarations (
       id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL DEFAULT 'user-admin',
       internal_no TEXT NOT NULL,
       direction TEXT NOT NULL,
       status TEXT NOT NULL,
@@ -75,17 +117,20 @@ function initSchema() {
     );
 
     CREATE TABLE IF NOT EXISTS training_progress (
-      lesson_id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL DEFAULT 'user-admin',
+      lesson_id TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'not_started',
       best_score INTEGER DEFAULT 0,
       stars INTEGER DEFAULT 0,
       attempts INTEGER DEFAULT 0,
       draft_payload TEXT,
-      last_practiced_at TEXT
+      last_practiced_at TEXT,
+      PRIMARY KEY (user_id, lesson_id)
     );
 
     CREATE TABLE IF NOT EXISTS training_submissions (
       id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL DEFAULT 'user-admin',
       lesson_id TEXT NOT NULL,
       is_random_drill INTEGER DEFAULT 0,
       score INTEGER NOT NULL,
@@ -96,7 +141,8 @@ function initSchema() {
     );
 
     CREATE TABLE IF NOT EXISTS mistake_book (
-      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL DEFAULT 'user-admin',
+      id TEXT NOT NULL,
       rule_code TEXT NOT NULL,
       lesson_id TEXT NOT NULL,
       lesson_title TEXT NOT NULL,
@@ -106,11 +152,13 @@ function initSchema() {
       suggestion TEXT NOT NULL,
       wrong_count INTEGER DEFAULT 1,
       mastered INTEGER DEFAULT 0,
-      last_wrong_at TEXT NOT NULL
+      last_wrong_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, id)
     );
 
     CREATE TABLE IF NOT EXISTS hs_quiz_attempts (
       id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL DEFAULT 'user-admin',
       question_id TEXT NOT NULL,
       topic TEXT NOT NULL,
       selected_hs TEXT NOT NULL,
@@ -118,6 +166,76 @@ function initSchema() {
       is_correct INTEGER NOT NULL,
       answered_at TEXT NOT NULL
     );
+  `);
+
+  // 平滑迁移老单用户库到多用户隔离结构（历史数据零丢失，全部自动归属首个管理员账号）
+  if (!tableHasColumn('declarations', 'user_id')) {
+    db.exec(`ALTER TABLE declarations ADD COLUMN user_id TEXT NOT NULL DEFAULT 'user-admin'`);
+  }
+  if (!tableHasColumn('training_submissions', 'user_id')) {
+    db.exec(`ALTER TABLE training_submissions ADD COLUMN user_id TEXT NOT NULL DEFAULT 'user-admin'`);
+  }
+  if (!tableHasColumn('hs_quiz_attempts', 'user_id')) {
+    db.exec(`ALTER TABLE hs_quiz_attempts ADD COLUMN user_id TEXT NOT NULL DEFAULT 'user-admin'`);
+  }
+  if (!tableHasColumn('training_progress', 'user_id')) {
+    db.exec(`
+      BEGIN TRANSACTION;
+      CREATE TABLE training_progress_v2 (
+        user_id TEXT NOT NULL DEFAULT 'user-admin',
+        lesson_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'not_started',
+        best_score INTEGER DEFAULT 0,
+        stars INTEGER DEFAULT 0,
+        attempts INTEGER DEFAULT 0,
+        draft_payload TEXT,
+        last_practiced_at TEXT,
+        PRIMARY KEY (user_id, lesson_id)
+      );
+      INSERT INTO training_progress_v2 (user_id, lesson_id, status, best_score, stars, attempts, draft_payload, last_practiced_at)
+      SELECT 'user-admin', lesson_id, status, best_score, stars, attempts, draft_payload, last_practiced_at
+      FROM training_progress;
+      DROP TABLE training_progress;
+      ALTER TABLE training_progress_v2 RENAME TO training_progress;
+      COMMIT;
+    `);
+  }
+  if (!tableHasColumn('mistake_book', 'user_id')) {
+    db.exec(`
+      BEGIN TRANSACTION;
+      CREATE TABLE mistake_book_v2 (
+        user_id TEXT NOT NULL DEFAULT 'user-admin',
+        id TEXT NOT NULL,
+        rule_code TEXT NOT NULL,
+        lesson_id TEXT NOT NULL,
+        lesson_title TEXT NOT NULL,
+        category TEXT NOT NULL,
+        title TEXT NOT NULL,
+        detail TEXT NOT NULL,
+        suggestion TEXT NOT NULL,
+        wrong_count INTEGER DEFAULT 1,
+        mastered INTEGER DEFAULT 0,
+        last_wrong_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, id)
+      );
+      INSERT INTO mistake_book_v2 (user_id, id, rule_code, lesson_id, lesson_title, category, title, detail, suggestion, wrong_count, mastered, last_wrong_at)
+      SELECT 'user-admin', id, rule_code, lesson_id, lesson_title, category, title, detail, suggestion, wrong_count, mastered, last_wrong_at
+      FROM mistake_book;
+      DROP TABLE mistake_book;
+      ALTER TABLE mistake_book_v2 RENAME TO mistake_book;
+      COMMIT;
+    `);
+  }
+
+  // 创建核心查询索引
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_sessions_user ON user_sessions(user_id);
+    CREATE INDEX IF NOT EXISTS idx_sessions_token ON user_sessions(token_hash);
+    CREATE INDEX IF NOT EXISTS idx_ai_usage_user_time ON ai_usage_logs(user_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_declarations_user ON declarations(user_id, updated_at);
+    CREATE INDEX IF NOT EXISTS idx_submissions_user ON training_submissions(user_id, submitted_at);
+    CREATE INDEX IF NOT EXISTS idx_mistakes_user ON mistake_book(user_id, mastered, last_wrong_at);
+    CREATE INDEX IF NOT EXISTS idx_hs_quiz_user ON hs_quiz_attempts(user_id, answered_at);
   `);
 
   // 首次启动写入默认配置与演示种子数据
@@ -136,19 +254,22 @@ function initSchema() {
   const decCountRow = db.prepare('SELECT COUNT(*) as cnt FROM declarations').get() as { cnt: number };
   if (decCountRow.cnt === 0) {
     for (const dec of INITIAL_DECLARATIONS) {
-      saveDeclaration(dec);
+      saveDeclaration(dec, DEFAULT_ADMIN_USER_ID);
     }
   }
 }
 
-export function listDeclarations(filter?: {
-  direction?: string;
-  status?: string;
-  q?: string;
-}): Declaration[] {
+export function listDeclarations(
+  filter?: {
+    direction?: string;
+    status?: string;
+    q?: string;
+  },
+  userId: string = DEFAULT_ADMIN_USER_ID
+): Declaration[] {
   const rows = db
-    .prepare('SELECT payload FROM declarations ORDER BY updated_at DESC')
-    .all() as Array<{ payload: string }>;
+    .prepare('SELECT payload FROM declarations WHERE user_id = ? ORDER BY updated_at DESC')
+    .all(userId) as Array<{ payload: string }>;
   let list = rows.map((r) => JSON.parse(r.payload) as Declaration);
 
   if (filter?.direction && filter.direction !== 'all') {
@@ -176,14 +297,20 @@ export function listDeclarations(filter?: {
   return list;
 }
 
-export function getDeclarationById(id: string): Declaration | null {
+export function getDeclarationById(
+  id: string,
+  userId: string = DEFAULT_ADMIN_USER_ID
+): Declaration | null {
   const row = db
-    .prepare('SELECT payload FROM declarations WHERE id = ?')
-    .get(id) as { payload: string } | undefined;
+    .prepare('SELECT payload FROM declarations WHERE id = ? AND user_id = ?')
+    .get(id, userId) as { payload: string } | undefined;
   return row ? (JSON.parse(row.payload) as Declaration) : null;
 }
 
-export function saveDeclaration(dec: Declaration): Declaration {
+export function saveDeclaration(
+  dec: Declaration,
+  userId: string = DEFAULT_ADMIN_USER_ID
+): Declaration {
   const now = new Date().toISOString();
   const normalized: Declaration = {
     ...dec,
@@ -198,9 +325,17 @@ export function saveDeclaration(dec: Declaration): Declaration {
     attachments: dec.attachments || [],
   };
 
+  // 防止跨用户覆盖他人报关单
+  const existingOwner = db
+    .prepare('SELECT user_id FROM declarations WHERE id = ?')
+    .get(normalized.id) as { user_id: string } | undefined;
+  if (existingOwner && existingOwner.user_id !== userId) {
+    throw new Error('无权修改其他用户的报关单');
+  }
+
   db.prepare(
-    `INSERT INTO declarations (id, internal_no, direction, status, payload, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO declarations (id, user_id, internal_no, direction, status, payload, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        internal_no = excluded.internal_no,
        direction = excluded.direction,
@@ -209,6 +344,7 @@ export function saveDeclaration(dec: Declaration): Declaration {
        updated_at = excluded.updated_at`
   ).run(
     normalized.id,
+    userId,
     normalized.internalNo,
     normalized.direction,
     normalized.status,
@@ -220,13 +356,21 @@ export function saveDeclaration(dec: Declaration): Declaration {
   return normalized;
 }
 
-export function deleteDeclaration(id: string): boolean {
-  const result = db.prepare('DELETE FROM declarations WHERE id = ?').run(id);
+export function deleteDeclaration(
+  id: string,
+  userId: string = DEFAULT_ADMIN_USER_ID
+): boolean {
+  const result = db
+    .prepare('DELETE FROM declarations WHERE id = ? AND user_id = ?')
+    .run(id, userId);
   return Number(result.changes) > 0;
 }
 
-export function duplicateDeclaration(id: string): Declaration | null {
-  const orig = getDeclarationById(id);
+export function duplicateDeclaration(
+  id: string,
+  userId: string = DEFAULT_ADMIN_USER_ID
+): Declaration | null {
+  const orig = getDeclarationById(id, userId);
   if (!orig) return null;
   const now = new Date().toISOString();
   const prefix = orig.direction === 'import' ? 'IMP' : 'EXP';
@@ -248,7 +392,7 @@ export function duplicateDeclaration(id: string): Declaration | null {
       itemNo: idx + 1,
     })),
   };
-  return saveDeclaration(copy);
+  return saveDeclaration(copy, userId);
 }
 
 // ==========================================
@@ -378,40 +522,72 @@ export function getSettings(): AppSettings {
   const row = db
     .prepare('SELECT value FROM app_settings WHERE key = ?')
     .get('main') as { value: string } | undefined;
-  if (!row) return INITIAL_SETTINGS;
+  const defaultTeamPolicy = INITIAL_SETTINGS.teamPolicy || {
+    allowSelfRegister: true,
+    shareAiWithLearners: true,
+    defaultDailyAiLimit: 30,
+  };
+  if (!row) {
+    return {
+      ...INITIAL_SETTINGS,
+      teamPolicy: { ...defaultTeamPolicy },
+      aiConfigured: Boolean(INITIAL_SETTINGS.ai.apiKey?.trim()),
+    };
+  }
   const parsed = JSON.parse(row.value) as Partial<AppSettings>;
+  const mergedAi = { ...INITIAL_SETTINGS.ai, ...(parsed.ai || {}) };
   return {
     ...INITIAL_SETTINGS,
     ...parsed,
-    ai: { ...INITIAL_SETTINGS.ai, ...(parsed.ai || {}) },
+    ai: mergedAi,
     defaultCurrencyRates: {
       ...INITIAL_SETTINGS.defaultCurrencyRates,
       ...(parsed.defaultCurrencyRates || {}),
     },
     companyProfiles: parsed.companyProfiles || INITIAL_SETTINGS.companyProfiles,
+    teamPolicy: {
+      ...defaultTeamPolicy,
+      ...(parsed.teamPolicy || {}),
+    },
+    aiConfigured: Boolean(mergedAi.apiKey?.trim()),
   };
 }
 
 export function saveSettings(settings: AppSettings): AppSettings {
   const now = new Date().toISOString();
+  const cleaned: AppSettings = {
+    ai: settings.ai,
+    defaultCurrencyRates: settings.defaultCurrencyRates,
+    defaultEntryPort: settings.defaultEntryPort,
+    defaultDeclarePort: settings.defaultDeclarePort,
+    companyProfiles: settings.companyProfiles || [],
+    teamPolicy: settings.teamPolicy || {
+      allowSelfRegister: true,
+      shareAiWithLearners: true,
+      defaultDailyAiLimit: 30,
+    },
+  };
   db.prepare(
     `INSERT INTO app_settings (key, value, updated_at) VALUES ('main', ?, ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
-  ).run(JSON.stringify(settings), now);
-  return settings;
+  ).run(JSON.stringify(cleaned), now);
+  return getSettings();
 }
 
 // ==========================================
-// 新手实训进度、交卷成绩与个人错题本
+// 新手实训进度、交卷成绩与个人错题本（按 user_id 严格隔离）
 // ==========================================
 
-export function getLessonProgress(lessonId: string): {
+export function getLessonProgress(
+  lessonId: string,
+  userId: string = DEFAULT_ADMIN_USER_ID
+): {
   progress: LessonProgress;
   draft: Declaration | null;
 } {
   const row = db
-    .prepare('SELECT * FROM training_progress WHERE lesson_id = ?')
-    .get(lessonId) as Record<string, unknown> | undefined;
+    .prepare('SELECT * FROM training_progress WHERE user_id = ? AND lesson_id = ?')
+    .get(userId, lessonId) as Record<string, unknown> | undefined;
 
   if (!row) {
     return {
@@ -439,18 +615,23 @@ export function getLessonProgress(lessonId: string): {
   };
 }
 
-export function saveLessonDraft(lessonId: string, declaration: Declaration): void {
+export function saveLessonDraft(
+  lessonId: string,
+  declaration: Declaration,
+  userId: string = DEFAULT_ADMIN_USER_ID
+): void {
   const now = new Date().toISOString();
-  const existing = getLessonProgress(lessonId).progress;
+  const existing = getLessonProgress(lessonId, userId).progress;
   const nextStatus = existing.status === 'passed' ? 'passed' : 'in_progress';
   db.prepare(
-    `INSERT INTO training_progress (lesson_id, status, best_score, stars, attempts, draft_payload, last_practiced_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(lesson_id) DO UPDATE SET
+    `INSERT INTO training_progress (user_id, lesson_id, status, best_score, stars, attempts, draft_payload, last_practiced_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_id, lesson_id) DO UPDATE SET
        status = excluded.status,
        draft_payload = excluded.draft_payload,
        last_practiced_at = excluded.last_practiced_at`
   ).run(
+    userId,
     lessonId,
     nextStatus,
     existing.bestScore,
@@ -461,8 +642,13 @@ export function saveLessonDraft(lessonId: string, declaration: Declaration): voi
   );
 }
 
-export function resetLessonDraft(lessonId: string): void {
-  db.prepare('UPDATE training_progress SET draft_payload = NULL WHERE lesson_id = ?').run(lessonId);
+export function resetLessonDraft(
+  lessonId: string,
+  userId: string = DEFAULT_ADMIN_USER_ID
+): void {
+  db.prepare(
+    'UPDATE training_progress SET draft_payload = NULL WHERE user_id = ? AND lesson_id = ?'
+  ).run(userId, lessonId);
 }
 
 export function recordTrainingSubmission(
@@ -470,16 +656,18 @@ export function recordTrainingSubmission(
   lessonTitle: string,
   declaration: Declaration,
   report: GradingReport,
-  isRandomDrill = false
+  isRandomDrill = false,
+  userId: string = DEFAULT_ADMIN_USER_ID
 ): void {
   const now = new Date().toISOString();
   const subId = `sub-${crypto.randomUUID().slice(0, 8)}`;
 
   db.prepare(
-    `INSERT INTO training_submissions (id, lesson_id, is_random_drill, score, stars, passed, report_json, submitted_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO training_submissions (id, user_id, lesson_id, is_random_drill, score, stars, passed, report_json, submitted_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     subId,
+    userId,
     lessonId,
     isRandomDrill ? 1 : 0,
     report.score,
@@ -491,15 +679,15 @@ export function recordTrainingSubmission(
 
   // 更新固定关卡进度
   if (!isRandomDrill) {
-    const existing = getLessonProgress(lessonId).progress;
+    const existing = getLessonProgress(lessonId, userId).progress;
     const nextStatus: LessonProgress['status'] =
       existing.status === 'passed' || report.passed ? 'passed' : 'in_progress';
     const nextBest = Math.max(existing.bestScore, report.score);
     const nextStars = Math.max(existing.stars, report.stars);
     db.prepare(
-      `INSERT INTO training_progress (lesson_id, status, best_score, stars, attempts, draft_payload, last_practiced_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(lesson_id) DO UPDATE SET
+      `INSERT INTO training_progress (user_id, lesson_id, status, best_score, stars, attempts, draft_payload, last_practiced_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, lesson_id) DO UPDATE SET
          status = excluded.status,
          best_score = excluded.best_score,
          stars = excluded.stars,
@@ -507,6 +695,7 @@ export function recordTrainingSubmission(
          draft_payload = excluded.draft_payload,
          last_practiced_at = excluded.last_practiced_at`
     ).run(
+      userId,
       lessonId,
       nextStatus,
       nextBest,
@@ -523,14 +712,15 @@ export function recordTrainingSubmission(
       const mId = `m-${lessonId}-${cp.id}`;
       const detail = `你的填报：${cp.actualDisplay}；正确参考：${cp.expectedDisplay}。${cp.explanation}`;
       db.prepare(
-        `INSERT INTO mistake_book (id, rule_code, lesson_id, lesson_title, category, title, detail, suggestion, wrong_count, mastered, last_wrong_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?)
-         ON CONFLICT(id) DO UPDATE SET
+        `INSERT INTO mistake_book (user_id, id, rule_code, lesson_id, lesson_title, category, title, detail, suggestion, wrong_count, mastered, last_wrong_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?)
+         ON CONFLICT(user_id, id) DO UPDATE SET
            detail = excluded.detail,
            wrong_count = mistake_book.wrong_count + 1,
            mastered = 0,
            last_wrong_at = excluded.last_wrong_at`
       ).run(
+        userId,
         mId,
         cp.id,
         isRandomDrill ? 'random-drill' : lessonId,
@@ -545,10 +735,10 @@ export function recordTrainingSubmission(
   }
 }
 
-export function listMistakes(): MistakeRecord[] {
+export function listMistakes(userId: string = DEFAULT_ADMIN_USER_ID): MistakeRecord[] {
   const rows = db
-    .prepare('SELECT * FROM mistake_book ORDER BY mastered ASC, last_wrong_at DESC')
-    .all() as Record<string, unknown>[];
+    .prepare('SELECT * FROM mistake_book WHERE user_id = ? ORDER BY mastered ASC, last_wrong_at DESC')
+    .all(userId) as Record<string, unknown>[];
   return rows.map((r) => ({
     id: String(r.id),
     ruleCode: String(r.rule_code),
@@ -564,28 +754,40 @@ export function listMistakes(): MistakeRecord[] {
   }));
 }
 
-export function toggleMistakeMastered(id: string): MistakeRecord | null {
-  const row = db.prepare('SELECT * FROM mistake_book WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+export function toggleMistakeMastered(
+  id: string,
+  userId: string = DEFAULT_ADMIN_USER_ID
+): MistakeRecord | null {
+  const row = db
+    .prepare('SELECT * FROM mistake_book WHERE user_id = ? AND id = ?')
+    .get(userId, id) as Record<string, unknown> | undefined;
   if (!row) return null;
   const nextVal = row.mastered ? 0 : 1;
-  db.prepare('UPDATE mistake_book SET mastered = ? WHERE id = ?').run(nextVal, id);
-  return listMistakes().find((m) => m.id === id) || null;
+  db.prepare('UPDATE mistake_book SET mastered = ? WHERE user_id = ? AND id = ?').run(
+    nextVal,
+    userId,
+    id
+  );
+  return listMistakes(userId).find((m) => m.id === id) || null;
 }
 
-export function listWrongHsQuizQuestionIds(): string[] {
+export function listWrongHsQuizQuestionIds(userId: string = DEFAULT_ADMIN_USER_ID): string[] {
   const rows = db
     .prepare(
       `SELECT question_id FROM hs_quiz_attempts
-       WHERE is_correct = 0
+       WHERE user_id = ? AND is_correct = 0
        GROUP BY question_id
        ORDER BY MAX(answered_at) DESC
        LIMIT 10`
     )
-    .all() as Array<{ question_id: string }>;
+    .all(userId) as Array<{ question_id: string }>;
   return rows.map((r) => String(r.question_id));
 }
 
-export function recordHsQuizSubmission(answers: HsQuizAnswerSubmission[]): HsQuizReport {
+export function recordHsQuizSubmission(
+  answers: HsQuizAnswerSubmission[],
+  userId: string = DEFAULT_ADMIN_USER_ID
+): HsQuizReport {
   const now = new Date().toISOString();
   const items: HsQuizGradeItem[] = [];
   let correctCount = 0;
@@ -601,10 +803,11 @@ export function recordHsQuizSubmission(answers: HsQuizAnswerSubmission[]): HsQui
     const correctOpt = q.options.find((o) => o.hsCode === q.correctHsCode);
 
     db.prepare(
-      `INSERT INTO hs_quiz_attempts (id, question_id, topic, selected_hs, correct_hs, is_correct, answered_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO hs_quiz_attempts (id, user_id, question_id, topic, selected_hs, correct_hs, is_correct, answered_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       `hsq-${crypto.randomUUID().slice(0, 8)}`,
+      userId,
       q.id,
       q.topic,
       selected,
@@ -618,14 +821,14 @@ export function recordHsQuizSubmission(answers: HsQuizAnswerSubmission[]): HsQui
       const mId = `m-hsquiz-${q.id}`;
       const detail = `你的选择：${selected || '（未选）'}；正确编码：${q.correctHsCode}（${correctOpt?.name || q.cnSummary}）。${q.ruleExplain}`;
       db.prepare(
-        `INSERT INTO mistake_book (id, rule_code, lesson_id, lesson_title, category, title, detail, suggestion, wrong_count, mastered, last_wrong_at)
-         VALUES (?, ?, 'hs-quiz', 'HS 商品归类快训', '规范申报', ?, ?, ?, 1, 0, ?)
-         ON CONFLICT(id) DO UPDATE SET
+        `INSERT INTO mistake_book (user_id, id, rule_code, lesson_id, lesson_title, category, title, detail, suggestion, wrong_count, mastered, last_wrong_at)
+         VALUES (?, ?, ?, 'hs-quiz', 'HS 商品归类快训', '规范申报', ?, ?, ?, 1, 0, ?)
+         ON CONFLICT(user_id, id) DO UPDATE SET
            detail = excluded.detail,
            wrong_count = mistake_book.wrong_count + 1,
            mastered = 0,
            last_wrong_at = excluded.last_wrong_at`
-      ).run(mId, q.id, `HS归类：${q.cnSummary}`, detail, `${q.trapNote} ${q.regulatoryTip}`, now);
+      ).run(userId, mId, q.id, `HS归类：${q.cnSummary}`, detail, `${q.trapNote} ${q.regulatoryTip}`, now);
     }
 
     items.push({
@@ -663,7 +866,7 @@ function mapCategoryToDimension(category: string): AbilityDimensionKey {
   return 'risk_compliance';
 }
 
-function computeAbilityRadar(): AbilityRadar {
+function computeAbilityRadar(userId: string = DEFAULT_ADMIN_USER_ID): AbilityRadar {
   const buckets: Record<AbilityDimensionKey, { earned: number; max: number; count: number }> = {
     doc_reading: { earned: 0, max: 0, count: 0 },
     cross_check: { earned: 0, max: 0, count: 0 },
@@ -673,8 +876,10 @@ function computeAbilityRadar(): AbilityRadar {
   };
 
   const subRows = db
-    .prepare('SELECT report_json FROM training_submissions ORDER BY submitted_at DESC LIMIT 40')
-    .all() as Array<{ report_json: string }>;
+    .prepare(
+      'SELECT report_json FROM training_submissions WHERE user_id = ? ORDER BY submitted_at DESC LIMIT 40'
+    )
+    .all(userId) as Array<{ report_json: string }>;
 
   for (const row of subRows) {
     try {
@@ -697,8 +902,10 @@ function computeAbilityRadar(): AbilityRadar {
 
   // 把 HS 归类快训成绩并入「HS 归类与规范申报」维度
   const quizRow = db
-    .prepare('SELECT COUNT(*) as total, COALESCE(SUM(is_correct), 0) as correct FROM hs_quiz_attempts')
-    .get() as { total: number; correct: number };
+    .prepare(
+      'SELECT COUNT(*) as total, COALESCE(SUM(is_correct), 0) as correct FROM hs_quiz_attempts WHERE user_id = ?'
+    )
+    .get(userId) as { total: number; correct: number };
   const hsQuizAnswered = Number(quizRow.total || 0);
   const hsQuizCorrect = Number(quizRow.correct || 0);
   const hsQuizAccuracy = hsQuizAnswered > 0 ? Math.round((hsQuizCorrect / hsQuizAnswered) * 100) : 0;
@@ -779,8 +986,10 @@ function computeAbilityRadar(): AbilityRadar {
   const weakestMeta = meta.find((m) => m.key === weakest.key) || meta[3];
 
   const mistakeStats = db
-    .prepare('SELECT COUNT(*) as total, COALESCE(SUM(mastered), 0) as mastered FROM mistake_book')
-    .get() as { total: number; mastered: number };
+    .prepare(
+      'SELECT COUNT(*) as total, COALESCE(SUM(mastered), 0) as mastered FROM mistake_book WHERE user_id = ?'
+    )
+    .get(userId) as { total: number; mastered: number };
   const totalMistakes = Number(mistakeStats.total || 0);
   const masteredMistakes = Number(mistakeStats.mastered || 0);
   const mistakeMasteryRate =
@@ -800,15 +1009,19 @@ function computeAbilityRadar(): AbilityRadar {
   };
 }
 
-function listRecentSubmissions(limit = 5): RecentSubmissionSummary[] {
+function listRecentSubmissions(
+  limit = 5,
+  userId: string = DEFAULT_ADMIN_USER_ID
+): RecentSubmissionSummary[] {
   const rows = db
     .prepare(
       `SELECT id, lesson_id, is_random_drill, score, stars, passed, report_json, submitted_at
        FROM training_submissions
+       WHERE user_id = ?
        ORDER BY submitted_at DESC
        LIMIT ?`
     )
-    .all(limit) as Array<Record<string, unknown>>;
+    .all(userId, limit) as Array<Record<string, unknown>>;
 
   return rows.map((r) => {
     let lessonTitle = String(r.lesson_id);
@@ -837,14 +1050,16 @@ function listRecentSubmissions(limit = 5): RecentSubmissionSummary[] {
   });
 }
 
-function computeStudyStreak(): { studyStreakDays: number; activeStudyDays: number } {
+function computeStudyStreak(
+  userId: string = DEFAULT_ADMIN_USER_ID
+): { studyStreakDays: number; activeStudyDays: number } {
   const dateSet = new Set<string>();
   const subDates = db
-    .prepare('SELECT substr(submitted_at, 1, 10) as d FROM training_submissions')
-    .all() as Array<{ d: string }>;
+    .prepare('SELECT substr(submitted_at, 1, 10) as d FROM training_submissions WHERE user_id = ?')
+    .all(userId) as Array<{ d: string }>;
   const quizDates = db
-    .prepare('SELECT substr(answered_at, 1, 10) as d FROM hs_quiz_attempts')
-    .all() as Array<{ d: string }>;
+    .prepare('SELECT substr(answered_at, 1, 10) as d FROM hs_quiz_attempts WHERE user_id = ?')
+    .all(userId) as Array<{ d: string }>;
 
   for (const r of subDates) if (r.d) dateSet.add(String(r.d));
   for (const r of quizDates) if (r.d) dateSet.add(String(r.d));
@@ -878,31 +1093,48 @@ export interface LearningArchiveExport {
 }
 
 /**
- * 导出跨电脑脱敏学习存档（严格剔除 AI API Key，保护密钥安全）
+ * 导出当前用户的跨电脑脱敏学习存档（严格剔除 AI API Key，保护密钥安全）
  */
-export function exportLearningArchive(): LearningArchiveExport {
+export function exportLearningArchive(
+  userId: string = DEFAULT_ADMIN_USER_ID
+): LearningArchiveExport {
   const settings = getSettings();
   return {
     version: 1,
     exportedAt: new Date().toISOString(),
-    notice: '通关学院脱敏学习存档（不含任何 AI API Key，可安全在家里与办公室电脑间迁移）',
-    trainingProgress: db.prepare('SELECT * FROM training_progress').all() as Record<string, unknown>[],
+    notice: '通关学院个人脱敏学习存档（不含任何 AI API Key 与密码，可安全在设备间迁移）',
+    trainingProgress: db
+      .prepare(
+        'SELECT lesson_id, status, best_score, stars, attempts, draft_payload, last_practiced_at FROM training_progress WHERE user_id = ?'
+      )
+      .all(userId) as Record<string, unknown>[],
     trainingSubmissions: db
-      .prepare('SELECT * FROM training_submissions ORDER BY submitted_at DESC LIMIT 200')
-      .all() as Record<string, unknown>[],
-    mistakeBook: db.prepare('SELECT * FROM mistake_book').all() as Record<string, unknown>[],
+      .prepare(
+        'SELECT id, lesson_id, is_random_drill, score, stars, passed, report_json, submitted_at FROM training_submissions WHERE user_id = ? ORDER BY submitted_at DESC LIMIT 200'
+      )
+      .all(userId) as Record<string, unknown>[],
+    mistakeBook: db
+      .prepare(
+        'SELECT id, rule_code, lesson_id, lesson_title, category, title, detail, suggestion, wrong_count, mastered, last_wrong_at FROM mistake_book WHERE user_id = ?'
+      )
+      .all(userId) as Record<string, unknown>[],
     hsQuizAttempts: db
-      .prepare('SELECT * FROM hs_quiz_attempts ORDER BY answered_at DESC LIMIT 300')
-      .all() as Record<string, unknown>[],
+      .prepare(
+        'SELECT id, question_id, topic, selected_hs, correct_hs, is_correct, answered_at FROM hs_quiz_attempts WHERE user_id = ? ORDER BY answered_at DESC LIMIT 300'
+      )
+      .all(userId) as Record<string, unknown>[],
     hsLibrary: searchHsLibrary(''),
     companyProfiles: settings.companyProfiles || [],
   };
 }
 
 /**
- * 安全合并导入学习存档（保留当前电脑已配置的 AI API Key）
+ * 安全合并导入学习存档到当前用户账号下（保留当前电脑已配置的 AI API Key）
  */
-export function importLearningArchive(archive: Partial<LearningArchiveExport>): {
+export function importLearningArchive(
+  archive: Partial<LearningArchiveExport>,
+  userId: string = DEFAULT_ADMIN_USER_ID
+): {
   progressCount: number;
   submissionCount: number;
   mistakeCount: number;
@@ -915,9 +1147,9 @@ export function importLearningArchive(archive: Partial<LearningArchiveExport>): 
 
   if (Array.isArray(archive.trainingProgress)) {
     const stmt = db.prepare(
-      `INSERT INTO training_progress (lesson_id, status, best_score, stars, attempts, draft_payload, last_practiced_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(lesson_id) DO UPDATE SET
+      `INSERT INTO training_progress (user_id, lesson_id, status, best_score, stars, attempts, draft_payload, last_practiced_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, lesson_id) DO UPDATE SET
          status = CASE WHEN training_progress.status = 'passed' OR excluded.status = 'passed' THEN 'passed' ELSE excluded.status END,
          best_score = MAX(training_progress.best_score, excluded.best_score),
          stars = MAX(training_progress.stars, excluded.stars),
@@ -927,6 +1159,7 @@ export function importLearningArchive(archive: Partial<LearningArchiveExport>): 
     for (const r of archive.trainingProgress) {
       if (!r.lesson_id) continue;
       stmt.run(
+        userId,
         String(r.lesson_id),
         String(r.status || 'in_progress'),
         Number(r.best_score || 0),
@@ -941,13 +1174,15 @@ export function importLearningArchive(archive: Partial<LearningArchiveExport>): 
 
   if (Array.isArray(archive.trainingSubmissions)) {
     const stmt = db.prepare(
-      `INSERT OR IGNORE INTO training_submissions (id, lesson_id, is_random_drill, score, stars, passed, report_json, submitted_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT OR IGNORE INTO training_submissions (id, user_id, lesson_id, is_random_drill, score, stars, passed, report_json, submitted_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
     for (const r of archive.trainingSubmissions) {
       if (!r.id || !r.lesson_id) continue;
+      const scopedId = `${userId.slice(0, 8)}-${String(r.id)}`;
       stmt.run(
-        String(r.id),
+        scopedId,
+        userId,
         String(r.lesson_id),
         Number(r.is_random_drill || 0),
         Number(r.score || 0),
@@ -962,9 +1197,9 @@ export function importLearningArchive(archive: Partial<LearningArchiveExport>): 
 
   if (Array.isArray(archive.mistakeBook)) {
     const stmt = db.prepare(
-      `INSERT INTO mistake_book (id, rule_code, lesson_id, lesson_title, category, title, detail, suggestion, wrong_count, mastered, last_wrong_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET
+      `INSERT INTO mistake_book (user_id, id, rule_code, lesson_id, lesson_title, category, title, detail, suggestion, wrong_count, mastered, last_wrong_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, id) DO UPDATE SET
          wrong_count = MAX(mistake_book.wrong_count, excluded.wrong_count),
          mastered = excluded.mastered,
          last_wrong_at = excluded.last_wrong_at`
@@ -972,6 +1207,7 @@ export function importLearningArchive(archive: Partial<LearningArchiveExport>): 
     for (const r of archive.mistakeBook) {
       if (!r.id || !r.title) continue;
       stmt.run(
+        userId,
         String(r.id),
         String(r.rule_code || ''),
         String(r.lesson_id || ''),
@@ -990,13 +1226,15 @@ export function importLearningArchive(archive: Partial<LearningArchiveExport>): 
 
   if (Array.isArray(archive.hsQuizAttempts)) {
     const stmt = db.prepare(
-      `INSERT OR IGNORE INTO hs_quiz_attempts (id, question_id, topic, selected_hs, correct_hs, is_correct, answered_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
+      `INSERT OR IGNORE INTO hs_quiz_attempts (id, user_id, question_id, topic, selected_hs, correct_hs, is_correct, answered_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
     );
     for (const r of archive.hsQuizAttempts) {
       if (!r.id || !r.question_id) continue;
+      const scopedId = `${userId.slice(0, 8)}-${String(r.id)}`;
       stmt.run(
-        String(r.id),
+        scopedId,
+        userId,
         String(r.question_id),
         String(r.topic || 'all'),
         String(r.selected_hs || ''),
@@ -1016,7 +1254,7 @@ export function importLearningArchive(archive: Partial<LearningArchiveExport>): 
     }
   }
 
-  if (Array.isArray(archive.companyProfiles) && archive.companyProfiles.length > 0) {
+  if (Array.isArray(archive.companyProfiles) && archive.companyProfiles.length > 0 && userId === DEFAULT_ADMIN_USER_ID) {
     const current = getSettings();
     const existingIds = new Set(current.companyProfiles.map((c) => c.id));
     const merged = [
@@ -1029,7 +1267,7 @@ export function importLearningArchive(archive: Partial<LearningArchiveExport>): 
   return { progressCount, submissionCount, mistakeCount, hsCount };
 }
 
-export function getTrainingOverview(): TrainingOverview {
+export function getTrainingOverview(userId: string = DEFAULT_ADMIN_USER_ID): TrainingOverview {
   const lessons = TRAINING_LESSONS.map((lesson) => ({
     id: lesson.id,
     order: lesson.order,
@@ -1040,17 +1278,19 @@ export function getTrainingOverview(): TrainingOverview {
     mode: lesson.mode,
     tags: lesson.tags,
     passScore: lesson.passScore,
-    progress: getLessonProgress(lesson.id).progress,
+    progress: getLessonProgress(lesson.id, userId).progress,
   }));
 
   const passedCount = lessons.filter((l) => l.progress.status === 'passed').length;
   const totalLessons = lessons.length;
   const subStats = db
-    .prepare('SELECT COUNT(*) as cnt, COALESCE(AVG(score), 0) as avg_score FROM training_submissions')
-    .get() as { cnt: number; avg_score: number };
+    .prepare(
+      'SELECT COUNT(*) as cnt, COALESCE(AVG(score), 0) as avg_score FROM training_submissions WHERE user_id = ?'
+    )
+    .get(userId) as { cnt: number; avg_score: number };
   const unmasteredRow = db
-    .prepare('SELECT COUNT(*) as cnt FROM mistake_book WHERE mastered = 0')
-    .get() as { cnt: number };
+    .prepare('SELECT COUNT(*) as cnt FROM mistake_book WHERE user_id = ? AND mastered = 0')
+    .get(userId) as { cnt: number };
 
   let rankTitle = '报关小白';
   let rankLevel = 1;
@@ -1073,7 +1313,7 @@ export function getTrainingOverview(): TrainingOverview {
     nextRankTip = `再通关 ${4 - passedCount} 关即可晋升「审单能手」`;
   }
 
-  const { studyStreakDays, activeStudyDays } = computeStudyStreak();
+  const { studyStreakDays, activeStudyDays } = computeStudyStreak(userId);
 
   return {
     rankTitle,
@@ -1086,8 +1326,8 @@ export function getTrainingOverview(): TrainingOverview {
     unmasteredMistakes: Number(unmasteredRow.cnt || 0),
     studyStreakDays,
     activeStudyDays,
-    abilityRadar: computeAbilityRadar(),
-    recentSubmissions: listRecentSubmissions(5),
+    abilityRadar: computeAbilityRadar(userId),
+    recentSubmissions: listRecentSubmissions(5, userId),
     lessons,
   };
 }

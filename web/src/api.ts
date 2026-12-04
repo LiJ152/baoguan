@@ -1,12 +1,20 @@
 import {
+  AdminOverviewStats,
+  AdminUserSummary,
   AppSettings,
   AuditIssue,
   AuditReport,
+  AuthBootstrapState,
   Declaration,
   DeclarationDirection,
   HsLibraryEntry,
+  PublicUser,
   TaxCalculationResult,
+  TeamPolicySettings,
   UploadedAttachment,
+  UserRole,
+  UserSessionInfo,
+  UserStatus,
 } from '@shared/types/index.js';
 import {
   GradingReport,
@@ -56,14 +64,19 @@ export interface ExtractResponse {
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init);
+  const res = await fetch(url, { credentials: 'same-origin', ...init });
   if (!res.ok) {
     let msg = `请求失败 (${res.status})`;
+    let code = '';
     try {
-      const data = (await res.json()) as { error?: string };
+      const data = (await res.json()) as { error?: string; code?: string };
       if (data.error) msg = data.error;
+      if (data.code) code = data.code;
     } catch {
       // ignore
+    }
+    if (res.status === 401 && code === 'UNAUTHORIZED' && !url.startsWith('/api/auth/')) {
+      window.dispatchEvent(new CustomEvent('tg-auth-expired', { detail: msg }));
     }
     throw new Error(msg);
   }
@@ -71,6 +84,147 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  // ==========================================
+  // 用户认证、个人中心与管理员接口
+  // ==========================================
+  getAuthBootstrap() {
+    return request<AuthBootstrapState>('/api/auth/bootstrap');
+  },
+
+  setupInitialAdmin(payload: {
+    username: string;
+    password: string;
+    displayName: string;
+    department?: string;
+    email?: string;
+  }) {
+    return request<{ user: PublicUser; token: string; message: string }>('/api/auth/setup-admin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  register(payload: {
+    username: string;
+    password: string;
+    displayName: string;
+    department?: string;
+    email?: string;
+  }) {
+    return request<{ user: PublicUser; token: string }>('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  login(payload: { username: string; password: string; rememberMe?: boolean }) {
+    return request<{ user: PublicUser; token: string }>('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  logout() {
+    return request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' });
+  },
+
+  getMe() {
+    return request<{
+      user: PublicUser;
+      sessions: UserSessionInfo[];
+      aiUsageToday: number;
+      aiDailyLimit: number;
+      aiConfigured: boolean;
+      shareAiWithLearners: boolean;
+    }>('/api/auth/me');
+  },
+
+  updateProfile(payload: { displayName: string; department: string; email: string }) {
+    return request<{ user: PublicUser }>('/api/auth/profile', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  changePassword(payload: { oldPassword: string; newPassword: string }) {
+    return request<{ ok: boolean; message: string }>('/api/auth/change-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  revokeSession(sessionId: string) {
+    return request<{ ok: boolean }>(`/api/auth/sessions/${sessionId}`, { method: 'DELETE' });
+  },
+
+  adminGetOverview() {
+    return request<AdminOverviewStats>('/api/admin/overview');
+  },
+
+  adminListUsers(q?: string) {
+    const sp = new URLSearchParams();
+    if (q) sp.set('q', q);
+    return request<AdminUserSummary[]>(`/api/admin/users?${sp.toString()}`);
+  },
+
+  adminCreateUser(payload: {
+    username: string;
+    password: string;
+    displayName: string;
+    department?: string;
+    email?: string;
+    role: UserRole;
+    aiDailyLimit?: number;
+  }) {
+    return request<PublicUser>('/api/admin/users', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  adminUpdateUser(
+    id: string,
+    payload: {
+      displayName?: string;
+      department?: string;
+      email?: string;
+      role?: UserRole;
+      status?: UserStatus;
+      aiDailyLimit?: number;
+    }
+  ) {
+    return request<PublicUser>(`/api/admin/users/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  adminResetPassword(id: string, newPassword: string) {
+    return request<{ ok: boolean; message: string }>(`/api/admin/users/${id}/reset-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ newPassword }),
+    });
+  },
+
+  adminDeleteUser(id: string) {
+    return request<{ ok: boolean }>(`/api/admin/users/${id}`, { method: 'DELETE' });
+  },
+
+  adminUpdatePolicy(policy: Partial<TeamPolicySettings>) {
+    return request<{ ok: boolean; teamPolicy: TeamPolicySettings }>('/api/admin/policy', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(policy),
+    });
+  },
   listDeclarations(params?: { direction?: string; status?: string; q?: string }) {
     const sp = new URLSearchParams();
     if (params?.direction) sp.set('direction', params.direction);
@@ -145,6 +299,7 @@ export const api = {
   async downloadExcel(declaration: Declaration) {
     const res = await fetch('/api/declarations/export/excel', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(declaration),
     });
@@ -348,7 +503,7 @@ export const api = {
   },
 
   async downloadLearningArchive() {
-    const res = await fetch('/api/training/archive/export');
+    const res = await fetch('/api/training/archive/export', { credentials: 'same-origin' });
     if (!res.ok) throw new Error('导出学习存档失败');
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);

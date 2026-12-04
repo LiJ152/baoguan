@@ -12,16 +12,20 @@ import {
   Download,
   Upload,
   HardDriveDownload,
+  ShieldCheck,
+  Sparkles,
 } from 'lucide-react';
-import { AI_PROVIDER_PRESETS, AppSettings, CompanyProfile } from '@shared/types/index.js';
+import { AI_PROVIDER_PRESETS, AppSettings, CompanyProfile, PublicUser } from '@shared/types/index.js';
 import { api } from '../api';
 
 interface SettingsProps {
+  currentUser: PublicUser;
   onSettingsUpdated: (settings: AppSettings) => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
-export const Settings: React.FC<SettingsProps> = ({ onSettingsUpdated, onNotify }) => {
+export const Settings: React.FC<SettingsProps> = ({ currentUser, onSettingsUpdated, onNotify }) => {
+  const isAdmin = currentUser.role === 'admin';
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -95,23 +99,71 @@ export const Settings: React.FC<SettingsProps> = ({ onSettingsUpdated, onNotify 
 
   return (
     <div className="max-w-5xl mx-auto px-5 py-6 space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-slate-900">AI 模型配置与常用档案管理</h1>
+          <h1 className="text-xl font-bold text-slate-900">
+            {isAdmin ? 'AI 模型配置与常用档案管理' : '系统 AI 状态与常用档案'}
+          </h1>
           <p className="text-sm text-slate-600 mt-0.5">
-            API Key 与企业档案均仅保存在你电脑本地 SQLite 数据库中，不会上传到第三方中转服务
+            {isAdmin
+              ? 'API Key 与企业档案均保存在本地 SQLite 数据库中；普通学员仅共享 AI 能力，无法查看真实密钥'
+              : 'AI 模型接口与全局口岸汇率由管理员统一维护，你可直接安心使用，个人学习存档可随时备份迁移'}
           </p>
         </div>
-        <button
-          onClick={() => void handleSave()}
-          disabled={saving}
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm"
-        >
-          <Save className="w-4 h-4" /> {saving ? '保存中...' : '保存全部设置'}
-        </button>
+        {isAdmin && (
+          <button
+            onClick={() => void handleSave()}
+            disabled={saving}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white! bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm shrink-0"
+          >
+            <Save className="w-4 h-4" /> {saving ? '保存中...' : '保存全部设置'}
+          </button>
+        )}
       </div>
 
-      {/* 一、AI 模型接口配置 */}
+      {/* 一、AI 模型接口配置（管理员可配；普通学员显示托管状态，绝不暴露密钥） */}
+      {!isAdmin ? (
+        <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div className="flex items-center gap-2 font-bold text-slate-900">
+              <Sparkles className="w-4.5 h-4.5 text-indigo-600" />
+              在线 AI 能力（由管理员统一托管）
+            </div>
+            <span
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold ${
+                settings.aiConfigured
+                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                  : 'bg-amber-50 text-amber-800 border border-amber-200'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              {settings.aiConfigured ? '已接入在线 AI，可直接用' : '当前为本地演示模式'}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm pt-1">
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+              <div className="text-xs text-slate-600">当前接入模型</div>
+              <div className="font-mono font-semibold text-slate-900 mt-0.5">
+                {settings.ai.presetName} · {settings.ai.model}
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+              <div className="text-xs text-slate-600">今日 AI 调用额度</div>
+              <div className="font-semibold text-slate-900 mt-0.5">
+                {settings.myAiDailyLimit === 0
+                  ? '管理员暂未开启共享'
+                  : (settings.myAiDailyLimit ?? -1) < 0
+                    ? `今日已用 ${settings.myAiUsageToday ?? 0} 次（不限）`
+                    : `今日已用 ${settings.myAiUsageToday ?? 0} / ${settings.myAiDailyLimit} 次`}
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+              <div className="text-xs text-slate-600">密钥安全保护</div>
+              <div className="font-semibold text-slate-900 mt-0.5">后台加密托管，无需自己填 Key</div>
+            </div>
+          </div>
+        </div>
+      ) : (
       <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
         <div className="flex items-center gap-2 font-semibold text-slate-900">
           <KeyRound className="w-4 h-4 text-indigo-600" /> 在线 AI 大模型 API 配置（单据识别 / HS 归类 / AI 深度审单）
@@ -228,25 +280,30 @@ export const Settings: React.FC<SettingsProps> = ({ onSettingsUpdated, onNotify 
           </div>
         )}
       </div>
+      )}
 
       {/* 二、默认口岸与海关参考计征汇率 */}
       <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
-        <div className="font-semibold text-slate-900 text-sm">默认口岸与海关计征参考汇率（每月第三个星期三更新）</div>
+        <div className="font-semibold text-slate-900 text-sm">
+          默认口岸与海关计征参考汇率（每月第三个星期三更新{!isAdmin ? ' · 管理员统一维护' : ''}）
+        </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
           <div>
             <label className="block text-xs text-slate-600 mb-1">默认进/出境关别</label>
             <input
+              disabled={!isAdmin}
               value={settings.defaultEntryPort}
               onChange={(e) => setSettings({ ...settings, defaultEntryPort: e.target.value })}
-              className="w-full border border-slate-300 rounded-lg px-3 py-1.5"
+              className="w-full border border-slate-300 rounded-lg px-3 py-1.5 disabled:bg-slate-50 disabled:text-slate-700"
             />
           </div>
           <div>
             <label className="block text-xs text-slate-600 mb-1">默认申报地海关</label>
             <input
+              disabled={!isAdmin}
               value={settings.defaultDeclarePort}
               onChange={(e) => setSettings({ ...settings, defaultDeclarePort: e.target.value })}
-              className="w-full border border-slate-300 rounded-lg px-3 py-1.5"
+              className="w-full border border-slate-300 rounded-lg px-3 py-1.5 disabled:bg-slate-50 disabled:text-slate-700"
             />
           </div>
         </div>
@@ -257,6 +314,7 @@ export const Settings: React.FC<SettingsProps> = ({ onSettingsUpdated, onNotify 
               <input
                 type="number"
                 step="0.001"
+                disabled={!isAdmin}
                 value={rate}
                 onChange={(e) =>
                   setSettings({
@@ -267,7 +325,7 @@ export const Settings: React.FC<SettingsProps> = ({ onSettingsUpdated, onNotify 
                     },
                   })
                 }
-                className="w-full border border-slate-300 rounded-lg px-2 py-1.5 font-mono text-xs"
+                className="w-full border border-slate-300 rounded-lg px-2 py-1.5 font-mono text-xs disabled:bg-slate-50 disabled:text-slate-700"
               />
             </div>
           ))}
@@ -280,30 +338,34 @@ export const Settings: React.FC<SettingsProps> = ({ onSettingsUpdated, onNotify 
           <div className="flex items-center gap-2 font-semibold text-slate-900 text-sm">
             <Building2 className="w-4 h-4 text-blue-600" /> 常用收发货人档案（制单时一键带入）
           </div>
-          <button
-            type="button"
-            onClick={addCompany}
-            className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:bg-blue-50 px-2.5 py-1.5 rounded-lg"
-          >
-            <Plus className="w-3.5 h-3.5" /> 新增企业
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={addCompany}
+              className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:bg-blue-50 px-2.5 py-1.5 rounded-lg"
+            >
+              <Plus className="w-3.5 h-3.5" /> 新增企业
+            </button>
+          )}
         </div>
         <div className="space-y-2.5">
           {settings.companyProfiles.map((cp, idx) => (
             <div key={cp.id} className="grid grid-cols-12 gap-2 items-center text-xs">
               <select
+                disabled={!isAdmin}
                 value={cp.role}
                 onChange={(e) => {
                   const next = [...settings.companyProfiles];
                   next[idx] = { ...cp, role: e.target.value as 'domestic' | 'overseas' };
                   setSettings({ ...settings, companyProfiles: next });
                 }}
-                className="col-span-2 border border-slate-300 rounded-lg px-2 py-1.5 bg-white"
+                className="col-span-2 border border-slate-300 rounded-lg px-2 py-1.5 bg-white disabled:bg-slate-50"
               >
                 <option value="domestic">境内企业</option>
                 <option value="overseas">境外企业</option>
               </select>
               <input
+                disabled={!isAdmin}
                 value={cp.name}
                 placeholder="企业全称"
                 onChange={(e) => {
@@ -311,9 +373,10 @@ export const Settings: React.FC<SettingsProps> = ({ onSettingsUpdated, onNotify 
                   next[idx] = { ...cp, name: e.target.value };
                   setSettings({ ...settings, companyProfiles: next });
                 }}
-                className="col-span-5 border border-slate-300 rounded-lg px-2.5 py-1.5"
+                className="col-span-5 border border-slate-300 rounded-lg px-2.5 py-1.5 disabled:bg-slate-50"
               />
               <input
+                disabled={!isAdmin}
                 value={cp.creditCode}
                 placeholder="18位社会信用代码（境内填）"
                 onChange={(e) => {
@@ -321,22 +384,24 @@ export const Settings: React.FC<SettingsProps> = ({ onSettingsUpdated, onNotify 
                   next[idx] = { ...cp, creditCode: e.target.value };
                   setSettings({ ...settings, companyProfiles: next });
                 }}
-                className="col-span-4 border border-slate-300 rounded-lg px-2.5 py-1.5 font-mono"
+                className={`${isAdmin ? 'col-span-4' : 'col-span-5'} border border-slate-300 rounded-lg px-2.5 py-1.5 font-mono disabled:bg-slate-50`}
               />
-              <div className="col-span-1 flex justify-end">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setSettings({
-                      ...settings,
-                      companyProfiles: settings.companyProfiles.filter((_, i) => i !== idx),
-                    })
-                  }
-                  className="p-1.5 text-slate-600 hover:text-red-500 rounded"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
+              {isAdmin && (
+                <div className="col-span-1 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSettings({
+                        ...settings,
+                        companyProfiles: settings.companyProfiles.filter((_, i) => i !== idx),
+                      })
+                    }
+                    className="p-1.5 text-slate-600 hover:text-red-500 rounded"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
             </div>
           ))}
         </div>

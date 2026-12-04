@@ -35,13 +35,25 @@ import {
 } from './services/ai/aiService.js';
 import { exportDeclarationExcel } from './services/exporter/excelExporter.js';
 import { trainingRouter } from './routes/training.js';
+import { authRouter } from './routes/auth.js';
+import { adminRouter } from './routes/admin.js';
+import { getSettingsForUser, recordAiUsage } from './db/userStore.js';
+import {
+  attachAuthContext,
+  enforceAiQuota,
+  requireAdmin,
+  requireAuth,
+} from './middleware/auth.js';
 
 const app = express();
 const PORT = Number(process.env.PORT || 8787);
 
-app.use(cors());
+app.use(cors({ origin: true, credentials: true }));
 app.use(express.json({ limit: '15mb' }));
+app.use(attachAuthContext);
 app.use('/uploads', express.static(UPLOADS_DIR));
+app.use('/api/auth', authRouter);
+app.use('/api/admin', adminRouter);
 app.use('/api/training', trainingRouter);
 
 // 解决中文文件名编码问题
@@ -70,11 +82,11 @@ app.get('/api/health', (_req, res) => {
 });
 
 // ==========================================
-// 报关单台账与详情 CRUD
+// 报关单台账与详情 CRUD（按当前登录用户严格隔离）
 // ==========================================
-app.get('/api/declarations', (req, res) => {
+app.get('/api/declarations', requireAuth, (req, res) => {
   const { direction, status, q } = req.query as Record<string, string | undefined>;
-  const list = listDeclarations({ direction, status, q }).map((d) => ({
+  const list = listDeclarations({ direction, status, q }, req.authUser!.id).map((d) => ({
     ...d,
     auditSummary: (() => {
       const report = runDeclarationAudit(d);
@@ -89,13 +101,13 @@ app.get('/api/declarations', (req, res) => {
   res.json(list);
 });
 
-app.get('/api/declarations/:id', (req, res) => {
-  const dec = getDeclarationById(req.params.id);
+app.get('/api/declarations/:id', requireAuth, (req, res) => {
+  const dec = getDeclarationById(String(req.params.id), req.authUser!.id);
   if (!dec) return res.status(404).json({ error: '报关单不存在' });
   res.json(dec);
 });
 
-app.post('/api/declarations', (req, res) => {
+app.post('/api/declarations', requireAuth, (req, res) => {
   try {
     const body = req.body as Partial<Declaration>;
     const settings = getSettings();
@@ -153,31 +165,31 @@ app.post('/api/declarations', (req, res) => {
       updatedAt: new Date().toISOString(),
     };
 
-    const saved = saveDeclaration(fresh);
+    const saved = saveDeclaration(fresh, req.authUser!.id);
     res.status(201).json(saved);
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : '创建报关单失败' });
   }
 });
 
-app.put('/api/declarations/:id', (req, res) => {
+app.put('/api/declarations/:id', requireAuth, (req, res) => {
   try {
     const body = req.body as Declaration;
-    const saved = saveDeclaration({ ...body, id: req.params.id });
+    const saved = saveDeclaration({ ...body, id: String(req.params.id) }, req.authUser!.id);
     res.json(saved);
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : '保存报关单失败' });
   }
 });
 
-app.delete('/api/declarations/:id', (req, res) => {
-  const ok = deleteDeclaration(req.params.id);
+app.delete('/api/declarations/:id', requireAuth, (req, res) => {
+  const ok = deleteDeclaration(String(req.params.id), req.authUser!.id);
   if (!ok) return res.status(404).json({ error: '报关单不存在' });
   res.json({ ok: true });
 });
 
-app.post('/api/declarations/:id/duplicate', (req, res) => {
-  const copy = duplicateDeclaration(req.params.id);
+app.post('/api/declarations/:id/duplicate', requireAuth, (req, res) => {
+  const copy = duplicateDeclaration(String(req.params.id), req.authUser!.id);
   if (!copy) return res.status(404).json({ error: '原报关单不存在' });
   res.status(201).json(copy);
 });
@@ -185,24 +197,26 @@ app.post('/api/declarations/:id/duplicate', (req, res) => {
 // ==========================================
 // 审单与税费计算
 // ==========================================
-app.post('/api/audit/rules', (req, res) => {
+app.post('/api/audit/rules', requireAuth, (req, res) => {
   const dec = req.body as Declaration;
   const report = runDeclarationAudit(dec);
   res.json(report);
 });
 
-app.post('/api/audit/ai', async (req, res) => {
+app.post('/api/audit/ai', requireAuth, async (req, res) => {
+  if (!enforceAiQuota(req, res)) return;
   try {
     const dec = req.body as Declaration;
     const settings = getSettings();
     const result = await deepAuditWithAi(settings.ai, dec);
+    recordAiUsage(req.authUser!.id, 'audit_ai', result.mode);
     res.json(result);
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'AI 深度复核失败' });
   }
 });
 
-app.post('/api/tax/calculate', (req, res) => {
+app.post('/api/tax/calculate', requireAuth, (req, res) => {
   const { declaration, allocationMethod, autoEstimateInsurance } = req.body as {
     declaration: Declaration;
     allocationMethod?: 'value' | 'weight';
@@ -220,7 +234,8 @@ app.post('/api/tax/calculate', (req, res) => {
 // ==========================================
 // 单据上传与 AI 智能提取
 // ==========================================
-app.post('/api/documents/extract', upload.single('file'), async (req, res) => {
+app.post('/api/documents/extract', requireAuth, upload.single('file'), async (req, res) => {
+  if (!enforceAiQuota(req, res)) return;
   try {
     if (!req.file) {
       return res.status(400).json({ error: '请先选择要上传的单据文件（PDF / 图片 / Excel）' });
@@ -243,6 +258,7 @@ app.post('/api/documents/extract', upload.single('file'), async (req, res) => {
     const parsed = await parseUploadedFile(req.file.path, originalName, req.file.mimetype);
     const settings = getSettings();
     const extraction = await extractDocumentWithAi(settings.ai, parsed, direction, docType);
+    recordAiUsage(req.authUser!.id, 'document_extract', extraction.mode);
 
     res.json({
       attachment,
@@ -257,7 +273,7 @@ app.post('/api/documents/extract', upload.single('file'), async (req, res) => {
 // ==========================================
 // 单一窗口 Excel 导出
 // ==========================================
-app.post('/api/declarations/export/excel', async (req, res) => {
+app.post('/api/declarations/export/excel', requireAuth, async (req, res) => {
   try {
     const dec = req.body as Declaration;
     const buffer = await exportDeclarationExcel(dec);
@@ -274,14 +290,14 @@ app.post('/api/declarations/export/excel', async (req, res) => {
 });
 
 // ==========================================
-// HS 编码本地归类库 + AI 智能推荐
+// HS 编码团队共享归类库 + AI 智能推荐
 // ==========================================
-app.get('/api/hs', (req, res) => {
+app.get('/api/hs', requireAuth, (req, res) => {
   const q = typeof req.query.q === 'string' ? req.query.q : '';
   res.json(searchHsLibrary(q));
 });
 
-app.post('/api/hs', (req, res) => {
+app.post('/api/hs', requireAuth, (req, res) => {
   try {
     const saved = upsertHsEntry(req.body);
     res.status(201).json(saved);
@@ -290,23 +306,25 @@ app.post('/api/hs', (req, res) => {
   }
 });
 
-app.post('/api/hs/:id/use', (req, res) => {
-  incrementHsUsage(req.params.id);
+app.post('/api/hs/:id/use', requireAuth, (req, res) => {
+  incrementHsUsage(String(req.params.id));
   res.json({ ok: true });
 });
 
-app.delete('/api/hs/:id', (req, res) => {
-  const ok = deleteHsEntry(req.params.id);
+app.delete('/api/hs/:id', requireAuth, requireAdmin, (req, res) => {
+  const ok = deleteHsEntry(String(req.params.id));
   if (!ok) return res.status(404).json({ error: '词条不存在' });
   res.json({ ok: true });
 });
 
-app.post('/api/hs/suggest', async (req, res) => {
+app.post('/api/hs/suggest', requireAuth, async (req, res) => {
+  if (!enforceAiQuota(req, res)) return;
   try {
     const { query, direction } = req.body as { query: string; direction?: DeclarationDirection };
     if (!query?.trim()) return res.status(400).json({ error: '请输入商品描述或品名' });
     const settings = getSettings();
     const result = await suggestHsWithAi(settings.ai, query, direction || 'import');
+    recordAiUsage(req.authUser!.id, 'hs_suggest', result.mode);
     res.json(result);
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'AI 归类推荐失败' });
@@ -314,18 +332,18 @@ app.post('/api/hs/suggest', async (req, res) => {
 });
 
 // ==========================================
-// 系统设置 & AI 连通测试
+// 系统设置 & AI 连通测试（普通学员只读脱敏版，仅管理员可修改）
 // ==========================================
-app.get('/api/settings', (_req, res) => {
-  res.json(getSettings());
+app.get('/api/settings', requireAuth, (req, res) => {
+  res.json(getSettingsForUser(req.authUser!));
 });
 
-app.put('/api/settings', (req, res) => {
-  const saved = saveSettings(req.body as AppSettings);
-  res.json(saved);
+app.put('/api/settings', requireAuth, requireAdmin, (req, res) => {
+  saveSettings(req.body as AppSettings);
+  res.json(getSettingsForUser(req.authUser!));
 });
 
-app.post('/api/settings/test-ai', async (req, res) => {
+app.post('/api/settings/test-ai', requireAuth, requireAdmin, async (req, res) => {
   const ai = req.body?.ai || getSettings().ai;
   const result = await testAiConnection(ai);
   res.json(result);
