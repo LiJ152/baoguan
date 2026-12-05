@@ -816,6 +816,9 @@ export function adminDeleteUser(actorId: string, targetUserId: string): void {
     db.prepare('DELETE FROM user_sessions WHERE user_id = ?').run(targetUserId);
     db.prepare('DELETE FROM ai_usage_logs WHERE user_id = ?').run(targetUserId);
     db.prepare('DELETE FROM declarations WHERE user_id = ?').run(targetUserId);
+    db.prepare("DELETE FROM declaration_templates WHERE user_id = ? AND scope = 'personal'").run(
+      targetUserId
+    );
     db.prepare('DELETE FROM training_progress WHERE user_id = ?').run(targetUserId);
     db.prepare('DELETE FROM training_submissions WHERE user_id = ?').run(targetUserId);
     db.prepare('DELETE FROM mistake_book WHERE user_id = ?').run(targetUserId);

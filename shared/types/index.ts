@@ -163,6 +163,71 @@ export interface HsLibraryEntry {
   updatedAt: string;
 }
 
+export interface HsImportItemInput {
+  rowNumber?: number;
+  hsCode: string;
+  name: string;
+  enName?: string;
+  keywords?: string;
+  mfnDutyRate: number;
+  generalDutyRate?: number;
+  vatRate: number;
+  consumptionTaxRate: number;
+  regulatoryConditions?: string;
+  quarantineCategories?: string;
+  legalUnit1: string;
+  legalUnit2?: string;
+  declarationElements: string[];
+  riskTips?: string;
+  isDuplicate?: boolean;
+  existingName?: string;
+}
+
+export interface HsImportRowError {
+  rowNumber: number;
+  rawHsCode?: string;
+  rawName?: string;
+  reason: string;
+}
+
+export interface HsImportPreviewResult {
+  fileName: string;
+  totalRows: number;
+  validCount: number;
+  newCount: number;
+  duplicateCount: number;
+  errorCount: number;
+  errors: HsImportRowError[];
+  items: HsImportItemInput[];
+}
+
+export interface HsImportCommitResult {
+  inserted: number;
+  updated: number;
+  skipped: number;
+  totalProcessed: number;
+}
+
+export type DeclarationTemplateScope = 'personal' | 'team';
+
+export interface DeclarationTemplate {
+  id: string;
+  userId: string;
+  scope: DeclarationTemplateScope;
+  name: string;
+  direction: DeclarationDirection;
+  customerTag: string;
+  note: string;
+  itemCount: number;
+  domesticConsignee: string;
+  overseasConsignor: string;
+  incoterm: Incoterm;
+  currency: string;
+  usageCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface ItemTaxResult {
   itemNo: number;
   hsCode: string;

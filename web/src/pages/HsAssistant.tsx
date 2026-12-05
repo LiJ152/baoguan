@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Search,
   Sparkles,
@@ -9,9 +9,14 @@ import {
   ShieldAlert,
   Loader2,
   Check,
+  Upload,
+  Download,
+  FileSpreadsheet,
+  X,
 } from 'lucide-react';
 import {
   DeclarationDirection,
+  HsImportPreviewResult,
   HsLibraryEntry,
   QUARANTINE_CATEGORY_DESC,
   REGULATORY_CONDITION_DESC,
@@ -35,6 +40,15 @@ export const HsAssistant: React.FC<HsAssistantProps> = ({
   const [aiResults, setAiResults] = useState<AiHsSuggestion[]>([]);
   const [aiNotice, setAiNotice] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
+
+  // 批量 Excel 导入弹窗状态
+  const [showImport, setShowImport] = useState(false);
+  const [importLoading, setImportLoading] = useState(false);
+  const [importCommitting, setImportCommitting] = useState(false);
+  const [importPreview, setImportPreview] = useState<HsImportPreviewResult | null>(null);
+  const [duplicateStrategy, setDuplicateStrategy] = useState<'skip' | 'overwrite'>('skip');
+  const [exportingHs, setExportingHs] = useState(false);
+  const importFileRef = useRef<HTMLInputElement | null>(null);
 
   // 新增本地归类词条弹窗状态
   const [showAdd, setShowAdd] = useState(false);
@@ -154,21 +168,88 @@ export const HsAssistant: React.FC<HsAssistantProps> = ({
     }
   };
 
+  const handleExportHs = async () => {
+    setExportingHs(true);
+    try {
+      await api.downloadHsExport();
+      onNotify('已导出《常用 HS 归类库.xlsx》', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '导出失败', 'error');
+    } finally {
+      setExportingHs(false);
+    }
+  };
+
+  const handleImportFileChange = async (file: File) => {
+    setImportLoading(true);
+    setImportPreview(null);
+    try {
+      const preview = await api.previewHsImport(file);
+      setImportPreview(preview);
+      setDuplicateStrategy(isAdmin && preview.duplicateCount > 0 ? 'overwrite' : 'skip');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '解析文件失败', 'error');
+    } finally {
+      setImportLoading(false);
+    }
+  };
+
+  const handleCommitImport = async () => {
+    if (!importPreview || importPreview.items.length === 0) return;
+    setImportCommitting(true);
+    try {
+      const strategy: 'skip' | 'overwrite' = isAdmin ? duplicateStrategy : 'skip';
+      const res = await api.commitHsImport(importPreview.items, strategy);
+      onNotify(
+        `批量导入完成：新增 ${res.inserted} 条、更新 ${res.updated} 条、跳过 ${res.skipped} 条`,
+        'success'
+      );
+      setShowImport(false);
+      setImportPreview(null);
+      void loadLocal('');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '批量导入失败', 'error');
+    } finally {
+      setImportCommitting(false);
+    }
+  };
+
   return (
     <div className="max-w-7xl mx-auto px-5 py-6 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-xl font-bold text-slate-900">HS 智能归类 & 常用商品记忆库</h1>
           <p className="text-sm text-slate-600 mt-0.5">
-            优先毫秒级命中公司/个人常用归类记录；遇新品类一键调用 AI 推理候选税号、监管条件与规范申报要素
+            优先毫秒级命中公司/个人常用归类记录；支持 Excel 批量灌入公司常报税号，遇新品类一键 AI 推理
           </p>
         </div>
-        <button
-          onClick={() => setShowAdd(true)}
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm"
-        >
-          <Plus className="w-4 h-4" /> 手动录入常用归类
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setImportPreview(null);
+              setShowImport(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-slate-800 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg"
+          >
+            <Upload className="w-4 h-4 text-blue-600" /> 批量导入 Excel
+          </button>
+          <button
+            type="button"
+            disabled={exportingHs}
+            onClick={() => void handleExportHs()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg disabled:opacity-60"
+          >
+            {exportingHs ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileSpreadsheet className="w-4 h-4" />}
+            导出 HS 库
+          </button>
+          <button
+            onClick={() => setShowAdd(true)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white! bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm"
+          >
+            <Plus className="w-4 h-4" /> 手动录入常用归类
+          </button>
+        </div>
       </div>
 
       {/* 检索与 AI 推荐栏 */}
@@ -489,12 +570,263 @@ export const HsAssistant: React.FC<HsAssistantProps> = ({
               </button>
               <button
                 type="submit"
-                className="inline-flex items-center gap-1 px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg"
+                className="inline-flex items-center gap-1 px-4 py-2 text-sm font-medium text-white! bg-blue-600 hover:bg-blue-700 rounded-lg"
               >
                 <Check className="w-4 h-4" /> 保存到本地库
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* 两步预检 Excel 批量导入弹窗 */}
+      {showImport && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+          <div className="bg-white w-full max-w-3xl rounded-2xl shadow-2xl border border-slate-200 max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between shrink-0">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  批量导入公司常用 HS 编码表（Excel / CSV）
+                </h3>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  先预检纠错与查重，核对无误后再确认入库；支持自动识别老表格常见中文列名与 8501.5200.00 / 8% 格式
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowImport(false)}
+                className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-200"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-4 text-sm">
+              {/* 第 1 步：下载模板 & 选择文件 */}
+              <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="space-y-1">
+                  <div className="font-semibold text-slate-900 text-sm">
+                    第 1 步：选择公司的 HS 编码表（.xlsx 或 .csv）
+                  </div>
+                  <div className="text-xs text-slate-600">
+                    表格只需包含「HS编码（10位）」与「中文品名」两列即可导入，其余税率、法定单位和申报要素自动补齐
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void api
+                        .downloadHsTemplate()
+                        .then(() => onNotify('已下载标准 HS 导入模板', 'success'))
+                        .catch((err) => onNotify(err instanceof Error ? err.message : '下载失败', 'error'))
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-800"
+                  >
+                    <Download className="w-3.5 h-3.5 text-blue-600" />
+                    下载标准模板 (.xlsx)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={importLoading}
+                    onClick={() => importFileRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white! text-xs font-semibold"
+                  >
+                    {importLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                    {importLoading ? '解析预检中...' : importPreview ? '重新选文件' : '选择文件预检'}
+                  </button>
+                  <input
+                    ref={importFileRef}
+                    type="file"
+                    accept=".xlsx,.csv,.txt"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void handleImportFileChange(f);
+                      e.target.value = '';
+                    }}
+                  />
+                </div>
+              </div>
+
+              {/* 第 2 步：预检汇总与明细 */}
+              {importPreview && (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="p-3 rounded-xl border border-slate-200 bg-white">
+                      <div className="text-xs text-slate-600">检测到数据行</div>
+                      <div className="text-xl font-bold font-mono text-slate-900 mt-0.5">
+                        {importPreview.totalRows}
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-xl border border-emerald-200 bg-emerald-50/60">
+                      <div className="text-xs text-emerald-800">可新增词条</div>
+                      <div className="text-xl font-bold font-mono text-emerald-700 mt-0.5">
+                        {importPreview.newCount}
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-xl border border-amber-200 bg-amber-50/60">
+                      <div className="text-xs text-amber-900">与库中编码重复</div>
+                      <div className="text-xl font-bold font-mono text-amber-800 mt-0.5">
+                        {importPreview.duplicateCount}
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-xl border border-rose-200 bg-rose-50/60">
+                      <div className="text-xs text-rose-800">格式错误（自动跳过）</div>
+                      <div className="text-xl font-bold font-mono text-rose-700 mt-0.5">
+                        {importPreview.errorCount}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 重复编码策略选择 */}
+                  {importPreview.duplicateCount > 0 && (
+                    <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 text-xs space-y-2">
+                      <div className="font-bold text-amber-950">
+                        检测到 {importPreview.duplicateCount} 条 HS 编码在库中已存在，请选择处理方式：
+                      </div>
+                      {isAdmin ? (
+                        <div className="flex flex-wrap items-center gap-5 text-slate-800">
+                          <label className="inline-flex items-center gap-2 cursor-pointer font-medium">
+                            <input
+                              type="radio"
+                              name="dupStrategy"
+                              checked={duplicateStrategy === 'overwrite'}
+                              onChange={() => setDuplicateStrategy('overwrite')}
+                            />
+                            覆盖更新已有词条（以本次 Excel 最新税率与要素为准）
+                          </label>
+                          <label className="inline-flex items-center gap-2 cursor-pointer font-medium">
+                            <input
+                              type="radio"
+                              name="dupStrategy"
+                              checked={duplicateStrategy === 'skip'}
+                              onChange={() => setDuplicateStrategy('skip')}
+                            />
+                            跳过重复编码（仅导入新增词条，保留库内原数据）
+                          </label>
+                        </div>
+                      ) : (
+                        <div className="text-amber-900">
+                          为防止误覆盖公司已有归类库，普通学员将自动按<strong>「仅导入新增，跳过重复编码」</strong>执行；如需批量更新旧税率请联系管理员导入。
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* 格式错误清单 */}
+                  {importPreview.errors.length > 0 && (
+                    <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 space-y-1.5 text-xs">
+                      <div className="font-bold text-rose-900">
+                        以下 {importPreview.errors.length} 行存在格式问题，将自动跳过不入库：
+                      </div>
+                      <ul className="space-y-1 text-rose-800 max-h-28 overflow-y-auto">
+                        {importPreview.errors.slice(0, 20).map((err, idx) => (
+                          <li key={idx}>
+                            第 {err.rowNumber} 行（{err.rawHsCode || '无编码'} / {err.rawName || '无品名'}）：{err.reason}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {/* 合法记录预览表 */}
+                  {importPreview.items.length > 0 && (
+                    <div className="border border-slate-200 rounded-xl overflow-hidden">
+                      <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-700">
+                        待入库预览（共 {importPreview.items.length} 条有效记录
+                        {importPreview.items.length > 30 ? '，此处展示前 30 条' : ''}）
+                      </div>
+                      <div className="overflow-x-auto max-h-56 overflow-y-auto">
+                        <table className="w-full text-left border-collapse text-xs">
+                          <thead>
+                            <tr className="bg-slate-50/70 border-b border-slate-200 text-slate-600">
+                              <th className="py-2 px-3">状态</th>
+                              <th className="py-2 px-3">HS 编码</th>
+                              <th className="py-2 px-3">中文品名</th>
+                              <th className="py-2 px-3">关税 / 增值税</th>
+                              <th className="py-2 px-3">法一单位</th>
+                              <th className="py-2 px-3">监管</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {importPreview.items.slice(0, 30).map((it) => (
+                              <tr key={it.hsCode}>
+                                <td className="py-2 px-3">
+                                  {it.isDuplicate ? (
+                                    <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-semibold">
+                                      重复
+                                    </span>
+                                  ) : (
+                                    <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-semibold">
+                                      新增
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="py-2 px-3 font-mono font-semibold text-blue-700">
+                                  {it.hsCode}
+                                </td>
+                                <td className="py-2 px-3 text-slate-900">
+                                  {it.name}
+                                  {it.isDuplicate && it.existingName && it.existingName !== it.name && (
+                                    <span className="text-slate-600 ml-1">（原：{it.existingName}）</span>
+                                  )}
+                                </td>
+                                <td className="py-2 px-3 font-mono text-slate-700">
+                                  {it.mfnDutyRate}% / {it.vatRate}%
+                                </td>
+                                <td className="py-2 px-3 text-slate-700">{it.legalUnit1}</td>
+                                <td className="py-2 px-3 font-mono text-amber-800">
+                                  {it.regulatoryConditions || '—'}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="px-6 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowImport(false)}
+                className="px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-sm font-semibold hover:bg-slate-100"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={
+                  !importPreview ||
+                  importCommitting ||
+                  (isAdmin
+                    ? importPreview.validCount === 0
+                    : importPreview.newCount === 0)
+                }
+                onClick={() => void handleCommitImport()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white! text-sm font-semibold"
+              >
+                {importCommitting ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Check className="w-4 h-4" />
+                )}
+                {importCommitting
+                  ? '正在入库...'
+                  : importPreview
+                    ? `确认导入 ${
+                        isAdmin && duplicateStrategy === 'overwrite'
+                          ? importPreview.validCount
+                          : importPreview.newCount
+                      } 条`
+                    : '确认导入'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

@@ -12,12 +12,25 @@ import {
   BookOpen,
   Ship,
   Plane,
+  BookmarkPlus,
+  LayoutTemplate,
+  X,
+  Users,
+  User as UserIcon,
+  Loader2,
 } from 'lucide-react';
-import { DeclarationDirection, DeclarationStatus } from '@shared/types/index.js';
+import {
+  DeclarationDirection,
+  DeclarationStatus,
+  DeclarationTemplate,
+} from '@shared/types/index.js';
 import { api, DeclarationWithSummary } from '../api';
+import { SaveTemplateModal } from '../components/SaveTemplateModal';
 
 interface DashboardProps {
   hsCount: number;
+  isAdmin?: boolean;
+  currentUserId?: string;
   onOpenWorkspace: (id: string) => void;
   onCreateNew: (direction: DeclarationDirection) => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
@@ -33,6 +46,8 @@ const STATUS_META: Record<DeclarationStatus, { label: string; cls: string }> = {
 
 export const Dashboard: React.FC<DashboardProps> = ({
   hsCount,
+  isAdmin = false,
+  currentUserId = '',
   onOpenWorkspace,
   onCreateNew,
   onNotify,
@@ -42,6 +57,23 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [direction, setDirection] = useState<string>('all');
   const [status, setStatus] = useState<string>('all');
   const [q, setQ] = useState('');
+
+  // 常用客户模板库状态
+  const [templates, setTemplates] = useState<DeclarationTemplate[]>([]);
+  const [showTemplatePicker, setShowTemplatePicker] = useState(false);
+  const [tplScopeFilter, setTplScopeFilter] = useState<'all' | 'team' | 'personal'>('all');
+  const [tplQuery, setTplQuery] = useState('');
+  const [applyingTplId, setApplyingTplId] = useState<string | null>(null);
+  const [saveTplTarget, setSaveTplTarget] = useState<{ id: string; defaultName: string } | null>(null);
+
+  const loadTemplates = async () => {
+    try {
+      const data = await api.listTemplates();
+      setTemplates(data);
+    } catch {
+      // ignore
+    }
+  };
 
   const loadList = async () => {
     setLoading(true);
@@ -58,6 +90,47 @@ export const Dashboard: React.FC<DashboardProps> = ({
   useEffect(() => {
     void loadList();
   }, [direction, status]);
+
+  useEffect(() => {
+    void loadTemplates();
+  }, []);
+
+  const handleUseTemplate = async (tpl: DeclarationTemplate) => {
+    setApplyingTplId(tpl.id);
+    try {
+      const res = await api.createDeclarationFromTemplate(tpl.id);
+      setShowTemplatePicker(false);
+      onNotify(
+        `已套用模板「${res.templateName}」生成新单 ${res.declaration.internalNo}，请核对填入本次提单号、合同号与件重`,
+        'success'
+      );
+      onOpenWorkspace(res.declaration.id);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '套用模板建单失败', 'error');
+    } finally {
+      setApplyingTplId(null);
+    }
+  };
+
+  const handleDeleteTemplate = async (tpl: DeclarationTemplate) => {
+    if (!window.confirm(`确定删除常用模板「${tpl.name}」吗？`)) return;
+    try {
+      await api.deleteTemplate(tpl.id);
+      onNotify('已删除模板', 'info');
+      void loadTemplates();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '删除模板失败', 'error');
+    }
+  };
+
+  const filteredTemplates = templates.filter((t) => {
+    if (tplScopeFilter !== 'all' && t.scope !== tplScopeFilter) return false;
+    if (!tplQuery.trim()) return true;
+    const kw = tplQuery.trim().toLowerCase();
+    return `${t.name} ${t.customerTag} ${t.domesticConsignee} ${t.overseasConsignor} ${t.note}`
+      .toLowerCase()
+      .includes(kw);
+  });
 
   const handleDuplicate = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -96,16 +169,32 @@ export const Dashboard: React.FC<DashboardProps> = ({
             集中管理进/出口制单草稿、实时审单风险状态与老客户单据一键复用
           </p>
         </div>
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              void loadTemplates();
+              setShowTemplatePicker(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-slate-800 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg"
+          >
+            <LayoutTemplate className="w-4 h-4 text-indigo-600" />
+            从常用模板新建
+            {templates.length > 0 && (
+              <span className="px-1.5 py-0.5 rounded-md bg-indigo-100 text-indigo-800 font-mono text-xs font-bold">
+                {templates.length}
+              </span>
+            )}
+          </button>
           <button
             onClick={() => onCreateNew('import')}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm"
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white! bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm"
           >
             <Plus className="w-4 h-4" /> 新建进口报关单
           </button>
           <button
             onClick={() => onCreateNew('export')}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-teal-600 hover:bg-teal-700 rounded-lg shadow-sm"
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white! bg-teal-600 hover:bg-teal-700 rounded-lg shadow-sm"
           >
             <Plus className="w-4 h-4" /> 新建出口报关单
           </button>
@@ -297,6 +386,19 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
                     <div className="flex items-center gap-1">
                       <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const firstItem = dec.items[0]?.name || (dec.direction === 'import' ? '进口单' : '出口单');
+                          const partner = dec.overseasConsignor || dec.domesticConsignee || '';
+                          const defName = partner ? `${partner.slice(0, 16)} · ${firstItem}` : `${dec.internalNo} 模板`;
+                          setSaveTplTarget({ id: dec.id, defaultName: defName });
+                        }}
+                        title="存为常用客户模板（自动清空提单号与日期）"
+                        className="p-2 text-slate-600 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg"
+                      >
+                        <BookmarkPlus className="w-4 h-4" />
+                      </button>
+                      <button
                         onClick={(e) => void handleDuplicate(dec.id, e)}
                         title="复制此单据快速开新单"
                         className="p-2 text-slate-600 hover:text-blue-600 hover:bg-blue-50 rounded-lg"
@@ -321,6 +423,167 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </div>
         )}
       </div>
+
+      {/* 弹窗 1：从常用客户模板 30 秒建单 */}
+      {showTemplatePicker && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+          <div className="bg-white w-full max-w-3xl rounded-2xl shadow-2xl border border-slate-200 max-h-[86vh] flex flex-col overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between shrink-0">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <LayoutTemplate className="w-4.5 h-4.5 text-indigo-600" />
+                  常用客户 / 业务模板库（老客户 30 秒复单）
+                </h3>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  套用后自动带入企业、口岸、成交方式与常报品名，提单号/航次/日期保持空白，绝不串单
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowTemplatePicker(false)}
+                className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-200"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="px-6 py-3 border-b border-slate-200 flex flex-wrap items-center gap-3 shrink-0 bg-white">
+              <div className="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200 text-xs">
+                {[
+                  { id: 'all', label: `全部 (${templates.length})` },
+                  { id: 'team', label: `团队共享 (${templates.filter((t) => t.scope === 'team').length})` },
+                  { id: 'personal', label: `我的模板 (${templates.filter((t) => t.scope === 'personal').length})` },
+                ].map((tabItem) => (
+                  <button
+                    key={tabItem.id}
+                    type="button"
+                    onClick={() => setTplScopeFilter(tabItem.id as typeof tplScopeFilter)}
+                    className={`px-3 py-1.5 rounded-md font-semibold transition-colors ${
+                      tplScopeFilter === tabItem.id ? 'bg-blue-600 text-white!' : 'text-slate-700'
+                    }`}
+                  >
+                    {tabItem.label}
+                  </button>
+                ))}
+              </div>
+              <div className="relative flex-1 min-w-[200px]">
+                <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  value={tplQuery}
+                  onChange={(e) => setTplQuery(e.target.value)}
+                  placeholder="搜模板名、客户名或备注..."
+                  className="w-full pl-9 pr-3 py-1.5 rounded-lg border border-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-3">
+              {filteredTemplates.length === 0 ? (
+                <div className="py-12 text-center space-y-2">
+                  <div className="text-sm font-semibold text-slate-700">还没有保存的常用模板</div>
+                  <p className="text-xs text-slate-600">
+                    在报关单行末尾或真单工作台顶部点「存为模板」，即可把老客户成熟单据固定下来下次 30 秒复单。
+                  </p>
+                </div>
+              ) : (
+                filteredTemplates.map((tpl) => {
+                  const canDelete = tpl.scope === 'team' ? isAdmin : tpl.userId === currentUserId;
+                  return (
+                    <div
+                      key={tpl.id}
+                      className="p-4 rounded-xl border border-slate-200 hover:border-blue-300 bg-white flex flex-wrap items-center justify-between gap-4 transition-colors"
+                    >
+                      <div className="space-y-1 min-w-[240px] flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`px-2 py-0.5 rounded text-xs font-semibold ${
+                              tpl.direction === 'import'
+                                ? 'bg-blue-100 text-blue-800'
+                                : 'bg-teal-100 text-teal-800'
+                            }`}
+                          >
+                            {tpl.direction === 'import' ? '进口' : '出口'}
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold ${
+                              tpl.scope === 'team'
+                                ? 'bg-indigo-100 text-indigo-800'
+                                : 'bg-slate-100 text-slate-700'
+                            }`}
+                          >
+                            {tpl.scope === 'team' ? (
+                              <>
+                                <Users className="w-3 h-3" /> 团队共享
+                              </>
+                            ) : (
+                              <>
+                                <UserIcon className="w-3 h-3" /> 我的模板
+                              </>
+                            )}
+                          </span>
+                          <span className="font-bold text-slate-900 text-sm">{tpl.name}</span>
+                        </div>
+                        <div className="text-xs text-slate-700">
+                          {tpl.domesticConsignee || '未指定境内单位'} ⇄ {tpl.overseasConsignor || '未指定境外单位'}
+                        </div>
+                        <div className="text-xs text-slate-600 flex flex-wrap gap-x-3 gap-y-0.5">
+                          <span>成交/币制：{tpl.incoterm} · {tpl.currency}</span>
+                          <span>预设商品：{tpl.itemCount} 项</span>
+                          <span>已复单：{tpl.usageCount} 次</span>
+                          {tpl.note && <span>备注：{tpl.note}</span>}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteTemplate(tpl)}
+                            title="删除模板"
+                            className="p-2 rounded-lg border border-slate-200 text-slate-600 hover:text-red-600 hover:bg-red-50"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={applyingTplId === tpl.id}
+                          onClick={() => void handleUseTemplate(tpl)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white! text-xs font-semibold"
+                        >
+                          {applyingTplId === tpl.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          )}
+                          一键套用建单
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 弹窗 2：将台账单据存为常用模板 */}
+      <SaveTemplateModal
+        open={Boolean(saveTplTarget)}
+        isAdmin={isAdmin}
+        defaultName={saveTplTarget?.defaultName || ''}
+        declarationId={saveTplTarget?.id}
+        onClose={() => setSaveTplTarget(null)}
+        onSaved={(tplName, scope) => {
+          onNotify(
+            `已保存为${scope === 'team' ? '团队共享' : '个人'}模板「${tplName}」`,
+            'success'
+          );
+          void loadTemplates();
+        }}
+        onNotify={onNotify}
+      />
     </div>
   );
 };

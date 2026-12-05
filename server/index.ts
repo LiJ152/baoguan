@@ -8,18 +8,25 @@ import {
   AppSettings,
   Declaration,
   DeclarationDirection,
+  DeclarationTemplateScope,
+  HsImportItemInput,
   UploadedAttachment,
 } from '../shared/types/index.js';
 import { runDeclarationAudit } from '../shared/rules/auditEngine.js';
 import { calculateDeclarationTaxes } from '../shared/tax/taxCalculator.js';
 import {
+  batchImportHsEntries,
+  createDeclarationFromTemplate,
+  createDeclarationTemplate,
   deleteDeclaration,
+  deleteDeclarationTemplate,
   deleteHsEntry,
   duplicateDeclaration,
   getDeclarationById,
   getSettings,
   incrementHsUsage,
   listDeclarations,
+  listDeclarationTemplates,
   saveDeclaration,
   saveSettings,
   searchHsLibrary,
@@ -27,6 +34,11 @@ import {
   upsertHsEntry,
 } from './db/database.js';
 import { parseUploadedFile } from './services/parser/fileParser.js';
+import {
+  exportHsLibraryExcel,
+  generateHsImportTemplateExcel,
+  parseHsImportFile,
+} from './services/hs/hsExcelService.js';
 import {
   deepAuditWithAi,
   extractDocumentWithAi,
@@ -327,6 +339,151 @@ app.post('/api/declarations/export/excel', requireAuth, async (req, res) => {
 app.get('/api/hs', requireAuth, (req, res) => {
   const q = typeof req.query.q === 'string' ? req.query.q : '';
   res.json(searchHsLibrary(q));
+});
+
+app.get('/api/hs/template', requireAuth, async (_req, res) => {
+  try {
+    const buf = await generateHsImportTemplateExcel();
+    const fileName = encodeURIComponent('通关学院_HS归类库标准导入模板.xlsx');
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${fileName}`);
+    res.send(buf);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : '生成 HS 模板失败' });
+  }
+});
+
+app.get('/api/hs/export', requireAuth, async (_req, res) => {
+  try {
+    const all = searchHsLibrary('');
+    const buf = await exportHsLibraryExcel(all);
+    const dateStr = new Date().toISOString().slice(0, 10);
+    const fileName = encodeURIComponent(`通关学院_常用HS归类库_${dateStr}.xlsx`);
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${fileName}`);
+    res.send(buf);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : '导出 HS 归类库失败' });
+  }
+});
+
+app.post('/api/hs/import/preview', requireAuth, upload.single('file'), async (req, res) => {
+  const tempPath = req.file?.path;
+  try {
+    if (!req.file) {
+      return res.status(400).json({ error: '请先选择要导入的 Excel (.xlsx) 或 CSV 文件' });
+    }
+    const originalName = decodeOriginalName(req.file.originalname);
+    const existing = searchHsLibrary('');
+    const preview = await parseHsImportFile(req.file.path, originalName, existing);
+    res.json(preview);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : '解析 HS 导入文件失败' });
+  } finally {
+    if (tempPath) {
+      fs.promises.unlink(tempPath).catch(() => {});
+    }
+  }
+});
+
+app.post('/api/hs/import/commit', requireAuth, (req, res) => {
+  try {
+    const items = req.body?.items as HsImportItemInput[];
+    const requestedStrategy = req.body?.duplicateStrategy === 'overwrite' ? 'overwrite' : 'skip';
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ error: '没有可导入的有效 HS 记录' });
+    }
+    if (items.length > 1000) {
+      return res.status(400).json({ error: '单次最多导入 1000 条记录' });
+    }
+    const isAdmin = req.authUser!.role === 'admin';
+    if (requestedStrategy === 'overwrite' && !isAdmin) {
+      return res.status(403).json({
+        error: '为保护公司已有归类库不被误覆盖，普通学员仅支持「仅导入新增，跳过已有编码」',
+      });
+    }
+    const summary = batchImportHsEntries(items, requestedStrategy);
+    res.json(summary);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : '批量导入 HS 失败' });
+  }
+});
+
+// ==========================================
+// 常用客户 / 业务单据模板（老客户 30 秒复单）
+// ==========================================
+app.get('/api/templates', requireAuth, (req, res) => {
+  res.json(listDeclarationTemplates(req.authUser!.id));
+});
+
+app.post('/api/templates', requireAuth, (req, res) => {
+  try {
+    const { declarationId, declaration, name, note, customerTag, scope } = req.body as {
+      declarationId?: string;
+      declaration?: Declaration;
+      name: string;
+      note?: string;
+      customerTag?: string;
+      scope?: DeclarationTemplateScope;
+    };
+    const isAdmin = req.authUser!.role === 'admin';
+    const resolvedScope: DeclarationTemplateScope = scope === 'team' ? 'team' : 'personal';
+    if (resolvedScope === 'team' && !isAdmin) {
+      return res.status(403).json({ error: '仅管理员可创建团队共享模板' });
+    }
+
+    let source: Declaration | null = declaration || null;
+    if (!source && declarationId) {
+      source = getDeclarationById(String(declarationId), req.authUser!.id);
+    }
+    if (!source) {
+      return res.status(404).json({ error: '未找到用于生成模板的源报关单' });
+    }
+
+    const created = createDeclarationTemplate({
+      userId: req.authUser!.id,
+      scope: resolvedScope,
+      name,
+      note,
+      customerTag,
+      sourceDeclaration: source,
+    });
+    res.status(201).json(created);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : '保存常用模板失败' });
+  }
+});
+
+app.post('/api/templates/:id/create-declaration', requireAuth, (req, res) => {
+  try {
+    const result = createDeclarationFromTemplate(String(req.params.id), req.authUser!.id);
+    if (!result) {
+      return res.status(404).json({ error: '模板不存在或无权使用' });
+    }
+    res.status(201).json(result);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : '套用模板建单失败' });
+  }
+});
+
+app.delete('/api/templates/:id', requireAuth, (req, res) => {
+  try {
+    const ok = deleteDeclarationTemplate(
+      String(req.params.id),
+      req.authUser!.id,
+      req.authUser!.role === 'admin'
+    );
+    if (!ok) return res.status(404).json({ error: '模板不存在' });
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(403).json({ error: err instanceof Error ? err.message : '删除模板失败' });
+  }
 });
 
 app.post('/api/hs', requireAuth, (req, res) => {

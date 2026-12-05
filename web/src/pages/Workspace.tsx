@@ -20,6 +20,7 @@ import {
   RefreshCw,
   FileCheck2,
   X,
+  BookmarkPlus,
 } from 'lucide-react';
 import {
   AppSettings,
@@ -38,9 +39,11 @@ import { calculateDeclarationTaxes } from '@shared/tax/taxCalculator.js';
 import { api, ExtractResponse } from '../api';
 import { SpecElementModal } from '../components/SpecElementModal';
 import { DraftPreviewModal } from '../components/DraftPreviewModal';
+import { SaveTemplateModal } from '../components/SaveTemplateModal';
 
 interface WorkspaceProps {
   declarationId: string;
+  isAdmin?: boolean;
   settings: AppSettings | null;
   hsLibrary: HsLibraryEntry[];
   onBack: () => void;
@@ -49,6 +52,7 @@ interface WorkspaceProps {
 
 export const Workspace: React.FC<WorkspaceProps> = ({
   declarationId,
+  isAdmin = false,
   settings,
   hsLibrary,
   onBack,
@@ -83,9 +87,10 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   // 高亮定位字段
   const [highlightField, setHighlightField] = useState<string | null>(null);
 
-  // 弹窗状态：规范申报要素 & 草单预览 & HS 速选
+  // 弹窗状态：规范申报要素 & 草单预览 & HS 速选 & 存为常用模板
   const [specModalIndex, setSpecModalIndex] = useState<number | null>(null);
   const [showDraftModal, setShowDraftModal] = useState(false);
+  const [showSaveTplModal, setShowSaveTplModal] = useState(false);
   const [hsPickerIndex, setHsPickerIndex] = useState<number | null>(null);
   const [hsPickerQuery, setHsPickerQuery] = useState('');
 
@@ -541,6 +546,14 @@ export const Workspace: React.FC<WorkspaceProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg"
           >
             <FileSpreadsheet className="w-3.5 h-3.5" /> 导出单一窗口表
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowSaveTplModal(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg"
+            title="存为常用客户模板（自动清空提单号与日期）"
+          >
+            <BookmarkPlus className="w-3.5 h-3.5 text-indigo-600" /> 存为模板
           </button>
           <button
             onClick={() => void handleSave()}
@@ -1843,6 +1856,26 @@ export const Workspace: React.FC<WorkspaceProps> = ({
         declaration={dec}
         onClose={() => setShowDraftModal(false)}
         onExportExcel={() => void handleExportExcel()}
+      />
+
+      {/* 弹窗 4：将当前报关单清洗并存为常用客户模板 */}
+      <SaveTemplateModal
+        open={showSaveTplModal}
+        isAdmin={isAdmin}
+        defaultName={
+          dec.overseasConsignor || dec.domesticConsignee
+            ? `${(dec.overseasConsignor || dec.domesticConsignee).slice(0, 18)} · ${dec.items[0]?.name || (dec.direction === 'import' ? '进口单' : '出口单')}`
+            : `${dec.internalNo} 模板`
+        }
+        declaration={dec}
+        onClose={() => setShowSaveTplModal(false)}
+        onSaved={(tplName, scope) =>
+          onNotify(
+            `已保存为${scope === 'team' ? '团队共享' : '个人'}模板「${tplName}」，下次在台账可 30 秒建单`,
+            'success'
+          )
+        }
+        onNotify={onNotify}
       />
     </div>
   );

@@ -8,6 +8,11 @@ import {
   AuthBootstrapState,
   Declaration,
   DeclarationDirection,
+  DeclarationTemplate,
+  DeclarationTemplateScope,
+  HsImportCommitResult,
+  HsImportItemInput,
+  HsImportPreviewResult,
   HsLibraryEntry,
   PublicUser,
   TaxCalculationResult,
@@ -346,6 +351,81 @@ export const api = {
     const sp = new URLSearchParams();
     if (q) sp.set('q', q);
     return request<HsLibraryEntry[]>(`/api/hs?${sp.toString()}`);
+  },
+
+  async downloadHsTemplate() {
+    const res = await fetch('/api/hs/template', { credentials: 'same-origin' });
+    if (!res.ok) throw new Error('下载 HS 导入模板失败');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = '通关学院_HS归类库标准导入模板.xlsx';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+
+  async downloadHsExport() {
+    const res = await fetch('/api/hs/export', { credentials: 'same-origin' });
+    if (!res.ok) throw new Error('导出 HS 归类库失败');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `通关学院_常用HS归类库_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+
+  previewHsImport(file: File) {
+    const fd = new FormData();
+    fd.append('file', file);
+    return request<HsImportPreviewResult>('/api/hs/import/preview', {
+      method: 'POST',
+      body: fd,
+    });
+  },
+
+  commitHsImport(items: HsImportItemInput[], duplicateStrategy: 'skip' | 'overwrite') {
+    return request<HsImportCommitResult>('/api/hs/import/commit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items, duplicateStrategy }),
+    });
+  },
+
+  listTemplates() {
+    return request<DeclarationTemplate[]>('/api/templates');
+  },
+
+  createTemplate(payload: {
+    declarationId?: string;
+    declaration?: Declaration;
+    name: string;
+    note?: string;
+    customerTag?: string;
+    scope: DeclarationTemplateScope;
+  }) {
+    return request<DeclarationTemplate>('/api/templates', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  createDeclarationFromTemplate(templateId: string) {
+    return request<{ declaration: Declaration; templateName: string }>(
+      `/api/templates/${templateId}/create-declaration`,
+      { method: 'POST' }
+    );
+  },
+
+  deleteTemplate(templateId: string) {
+    return request<{ ok: boolean }>(`/api/templates/${templateId}`, { method: 'DELETE' });
   },
 
   saveHs(entry: Partial<HsLibraryEntry>) {

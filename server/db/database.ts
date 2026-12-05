@@ -5,6 +5,10 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   AppSettings,
   Declaration,
+  DeclarationTemplate,
+  DeclarationTemplateScope,
+  HsImportCommitResult,
+  HsImportItemInput,
   HsLibraryEntry,
 } from '../../shared/types/index.js';
 import {
@@ -37,6 +41,12 @@ const DB_PATH = path.join(DATA_DIR, 'customs.db');
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
 export const db = new DatabaseSync(DB_PATH);
+db.exec('PRAGMA busy_timeout = 5000;');
+try {
+  db.exec('PRAGMA journal_mode = WAL;');
+} catch {
+  // 忽略并发初始化时的临时锁竞争，busy_timeout 会兜底后续读写
+}
 
 function tableHasColumn(tableName: string, columnName: string): boolean {
   const cols = db.prepare(`PRAGMA table_info(${tableName})`).all() as Array<{ name: string }>;
@@ -166,6 +176,20 @@ function initSchema() {
       is_correct INTEGER NOT NULL,
       answered_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS declaration_templates (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL DEFAULT 'user-admin',
+      scope TEXT NOT NULL DEFAULT 'personal',
+      name TEXT NOT NULL,
+      direction TEXT NOT NULL,
+      customer_tag TEXT DEFAULT '',
+      note TEXT DEFAULT '',
+      template_payload TEXT NOT NULL,
+      usage_count INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `);
 
   // 平滑迁移老单用户库到多用户隔离结构（历史数据零丢失，全部自动归属首个管理员账号）
@@ -236,6 +260,7 @@ function initSchema() {
     CREATE INDEX IF NOT EXISTS idx_submissions_user ON training_submissions(user_id, submitted_at);
     CREATE INDEX IF NOT EXISTS idx_mistakes_user ON mistake_book(user_id, mastered, last_wrong_at);
     CREATE INDEX IF NOT EXISTS idx_hs_quiz_user ON hs_quiz_attempts(user_id, answered_at);
+    CREATE INDEX IF NOT EXISTS idx_templates_user_scope ON declaration_templates(scope, user_id, usage_count);
   `);
 
   // 首次启动写入默认配置与演示种子数据
@@ -511,6 +536,262 @@ export function incrementHsUsage(id: string): void {
 
 export function deleteHsEntry(id: string): boolean {
   const res = db.prepare('DELETE FROM hs_library WHERE id = ?').run(id);
+  return Number(res.changes) > 0;
+}
+
+/**
+ * 批量导入常用 HS 编码（事务原子写入，支持按 10 位 HS 编码跳过或覆盖更新）
+ */
+export function batchImportHsEntries(
+  items: HsImportItemInput[],
+  duplicateStrategy: 'skip' | 'overwrite' = 'skip'
+): HsImportCommitResult {
+  let inserted = 0;
+  let updated = 0;
+  let skipped = 0;
+
+  db.exec('BEGIN TRANSACTION');
+  try {
+    for (const item of items) {
+      const cleanCode = String(item.hsCode || '').replace(/\D/g, '');
+      const cleanName = String(item.name || '').trim();
+      if (!/^\d{10}$/.test(cleanCode) || !cleanName) {
+        skipped += 1;
+        continue;
+      }
+
+      const existing = db
+        .prepare('SELECT id, usage_count FROM hs_library WHERE hs_code = ? ORDER BY updated_at DESC LIMIT 1')
+        .get(cleanCode) as { id: string; usage_count: number } | undefined;
+
+      if (existing) {
+        if (duplicateStrategy === 'overwrite') {
+          upsertHsEntry({
+            ...item,
+            id: existing.id,
+            hsCode: cleanCode,
+            name: cleanName,
+            usageCount: Number(existing.usage_count || 0),
+          });
+          updated += 1;
+        } else {
+          skipped += 1;
+        }
+      } else {
+        upsertHsEntry({
+          ...item,
+          hsCode: cleanCode,
+          name: cleanName,
+          usageCount: 0,
+        });
+        inserted += 1;
+      }
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  return {
+    inserted,
+    updated,
+    skipped,
+    totalProcessed: inserted + updated + skipped,
+  };
+}
+
+// ==========================================
+// 常用客户 / 业务单据模板（老客户 30 秒复单）
+// ==========================================
+
+/**
+ * 将真实报关单清洗为干净的复用模板：
+ * 保留稳定的企业/口岸/国别/商品骨架，自动清空提单号、船名航次、合同号、集装箱号、日期、件重、运保费与历史附件
+ */
+export function sanitizeDeclarationForTemplate(dec: Declaration): Declaration {
+  return {
+    ...dec,
+    id: '',
+    internalNo: '',
+    status: 'draft',
+    importExportDate: '',
+    declareDate: '',
+    vesselName: '',
+    blNo: '',
+    contractNo: '',
+    containerNo: '',
+    packages: 0,
+    grossWeight: 0,
+    netWeight: 0,
+    freight: 0,
+    insurance: 0,
+    otherFee: 0,
+    attachments: [],
+    crossCheck: undefined,
+    items: (dec.items || []).map((it, idx) => ({
+      ...it,
+      id: `tpl-item-${idx + 1}`,
+      itemNo: idx + 1,
+      qty: 1,
+      legalQty1: 1,
+      legalQty2: it.legalUnit2 ? 0 : undefined,
+      totalPrice: Number(it.unitPrice || 0),
+      netWeight: 0,
+      aiConfidence: undefined,
+    })),
+    createdAt: '',
+    updatedAt: '',
+  };
+}
+
+function mapTemplateRow(r: Record<string, unknown>): DeclarationTemplate {
+  let payload: Partial<Declaration> = {};
+  try {
+    payload = JSON.parse(String(r.template_payload || '{}')) as Partial<Declaration>;
+  } catch {
+    payload = {};
+  }
+  return {
+    id: String(r.id),
+    userId: String(r.user_id),
+    scope: (String(r.scope) === 'team' ? 'team' : 'personal') as DeclarationTemplateScope,
+    name: String(r.name),
+    direction: (String(r.direction) === 'export' ? 'export' : 'import') as Declaration['direction'],
+    customerTag: String(r.customer_tag || ''),
+    note: String(r.note || ''),
+    itemCount: Array.isArray(payload.items) ? payload.items.length : 0,
+    domesticConsignee: String(payload.domesticConsignee || ''),
+    overseasConsignor: String(payload.overseasConsignor || ''),
+    incoterm: (payload.incoterm || 'CIF') as Declaration['incoterm'],
+    currency: String(payload.currency || 'USD'),
+    usageCount: Number(r.usage_count || 0),
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+  };
+}
+
+export function listDeclarationTemplates(
+  userId: string = DEFAULT_ADMIN_USER_ID
+): DeclarationTemplate[] {
+  const rows = db
+    .prepare(
+      `SELECT * FROM declaration_templates
+       WHERE scope = 'team' OR user_id = ?
+       ORDER BY CASE scope WHEN 'team' THEN 0 ELSE 1 END, usage_count DESC, updated_at DESC`
+    )
+    .all(userId) as Record<string, unknown>[];
+  return rows.map(mapTemplateRow);
+}
+
+export function createDeclarationTemplate(input: {
+  userId: string;
+  scope: DeclarationTemplateScope;
+  name: string;
+  note?: string;
+  customerTag?: string;
+  sourceDeclaration: Declaration;
+}): DeclarationTemplate {
+  const name = String(input.name || '').trim();
+  if (!name) throw new Error('请填写模板名称');
+
+  const cleaned = sanitizeDeclarationForTemplate(input.sourceDeclaration);
+  const id = `tpl-${crypto.randomUUID().slice(0, 8)}`;
+  const now = new Date().toISOString();
+  const customerTag =
+    String(input.customerTag || '').trim() ||
+    cleaned.overseasConsignor ||
+    cleaned.domesticConsignee ||
+    '';
+
+  db.prepare(
+    `INSERT INTO declaration_templates (
+      id, user_id, scope, name, direction, customer_tag, note,
+      template_payload, usage_count, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
+  ).run(
+    id,
+    input.userId,
+    input.scope === 'team' ? 'team' : 'personal',
+    name.slice(0, 60),
+    cleaned.direction,
+    customerTag.slice(0, 60),
+    String(input.note || '').trim().slice(0, 160),
+    JSON.stringify(cleaned),
+    now,
+    now
+  );
+
+  const row = db.prepare('SELECT * FROM declaration_templates WHERE id = ?').get(id) as Record<
+    string,
+    unknown
+  >;
+  return mapTemplateRow(row);
+}
+
+export function createDeclarationFromTemplate(
+  templateId: string,
+  userId: string = DEFAULT_ADMIN_USER_ID
+): { declaration: Declaration; templateName: string } | null {
+  const row = db
+    .prepare(
+      `SELECT * FROM declaration_templates WHERE id = ? AND (scope = 'team' OR user_id = ?)`
+    )
+    .get(templateId, userId) as Record<string, unknown> | undefined;
+  if (!row) return null;
+
+  const tpl = JSON.parse(String(row.template_payload)) as Declaration;
+  const now = new Date().toISOString();
+  const today = now.slice(0, 10);
+  const prefix = tpl.direction === 'export' ? 'EXP' : 'IMP';
+  const suffix = String(Math.floor(1000 + Math.random() * 9000));
+
+  const fresh: Declaration = {
+    ...tpl,
+    id: `dec-${crypto.randomUUID().slice(0, 8)}`,
+    internalNo: `${prefix}-${new Date().getFullYear()}-${suffix}`,
+    status: 'draft',
+    importExportDate: today,
+    declareDate: today,
+    blNo: '',
+    vesselName: '',
+    contractNo: '',
+    containerNo: '',
+    attachments: [],
+    crossCheck: undefined,
+    createdAt: now,
+    updatedAt: now,
+    items: (tpl.items || []).map((it, idx) => ({
+      ...it,
+      id: `item-${crypto.randomUUID().slice(0, 8)}`,
+      itemNo: idx + 1,
+    })),
+  };
+
+  const saved = saveDeclaration(fresh, userId);
+  db.prepare(
+    'UPDATE declaration_templates SET usage_count = usage_count + 1, updated_at = ? WHERE id = ?'
+  ).run(now, templateId);
+
+  return { declaration: saved, templateName: String(row.name) };
+}
+
+export function deleteDeclarationTemplate(
+  templateId: string,
+  userId: string,
+  isAdmin: boolean
+): boolean {
+  const row = db
+    .prepare('SELECT id, user_id, scope FROM declaration_templates WHERE id = ?')
+    .get(templateId) as { id: string; user_id: string; scope: string } | undefined;
+  if (!row) return false;
+  if (row.scope === 'team' && !isAdmin) {
+    throw new Error('仅管理员可删除团队共享模板');
+  }
+  if (row.scope !== 'team' && row.user_id !== userId) {
+    throw new Error('无权删除其他用户的个人模板');
+  }
+  const res = db.prepare('DELETE FROM declaration_templates WHERE id = ?').run(templateId);
   return Number(res.changes) > 0;
 }
 

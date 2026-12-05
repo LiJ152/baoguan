@@ -559,6 +559,8 @@ export const App: React.FC = () => {
               <Dashboard
                 key={currentUser.id}
                 hsCount={hsLibrary.length}
+                isAdmin={isAdmin}
+                currentUserId={currentUser.id}
                 onOpenWorkspace={handleOpenFreeWorkspace}
                 onCreateNew={handleCreateFreeNew}
                 onNotify={notify}
@@ -570,6 +572,7 @@ export const App: React.FC = () => {
         {tab === 'free_workspace' && activeDecId && (
           <Workspace
             declarationId={activeDecId}
+            isAdmin={isAdmin}
             settings={settings}
             hsLibrary={hsLibrary}
             onBack={() => {
