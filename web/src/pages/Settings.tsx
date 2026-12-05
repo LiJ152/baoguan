@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Save,
   PlugZap,
@@ -9,9 +9,6 @@ import {
   Loader2,
   KeyRound,
   Building2,
-  Download,
-  Upload,
-  HardDriveDownload,
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
@@ -30,8 +27,6 @@ export const Settings: React.FC<SettingsProps> = ({ currentUser, onSettingsUpdat
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
-  const [importing, setImporting] = useState(false);
-  const archiveInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     void api.getSettings().then(setSettings);
@@ -473,71 +468,6 @@ export const Settings: React.FC<SettingsProps> = ({ currentUser, onSettingsUpdat
               )}
             </div>
           ))}
-        </div>
-      </div>
-
-      {/* 四、跨电脑脱敏学习存档备份与恢复 */}
-      <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2 font-bold text-slate-900 text-sm">
-              <HardDriveDownload className="w-4 h-4 text-blue-700" />
-              学习存档跨电脑备份与恢复（家里 ↔ 办公室无缝携带）
-            </div>
-            <p className="text-xs text-slate-700 mt-1">
-              一键打包导出你的闯关进度、5 维能力雷达记录、个人错题本、HS 归类库和常用企业档案。导出文件<strong>自动剔除 AI API Key</strong>，可放心通过微信/网盘带到办公室电脑一键恢复。
-            </p>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={async () => {
-                try {
-                  await api.downloadLearningArchive();
-                  onNotify('已导出脱敏学习存档（不含 API Key）', 'success');
-                } catch (err) {
-                  onNotify(err instanceof Error ? err.message : '导出失败', 'error');
-                }
-              }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0f294a] hover:bg-blue-900 text-white text-xs font-bold"
-            >
-              <Download className="w-3.5 h-3.5" /> 导出学习存档 (.json)
-            </button>
-            <button
-              type="button"
-              disabled={importing}
-              onClick={() => archiveInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-bold"
-            >
-              {importing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-              导入存档恢复
-            </button>
-            <input
-              ref={archiveInputRef}
-              type="file"
-              accept=".json,application/json"
-              className="hidden"
-              onChange={async (e) => {
-                const f = e.target.files?.[0];
-                e.target.value = '';
-                if (!f) return;
-                setImporting(true);
-                try {
-                  const text = await f.text();
-                  const parsed = JSON.parse(text);
-                  const res = await api.importLearningArchive(parsed);
-                  onNotify(
-                    `恢复成功！已合并 ${res.summary.progressCount} 关进度、${res.summary.mistakeCount} 条错题与 ${res.summary.hsCount} 条 HS 词条`,
-                    'success'
-                  );
-                } catch (err) {
-                  onNotify(err instanceof Error ? err.message : '存档解析或导入失败', 'error');
-                } finally {
-                  setImporting(false);
-                }
-              }}
-            />
-          </div>
         </div>
       </div>
     </div>

@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Plus Jakarta Sans", "Noto Sans SC", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
-  --font-mono: "JetBrains Mono", "Noto Sans SC", ui-monospace, monospace;
+  --font-sans: "Plus Jakarta Sans", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "Microsoft YaHei UI", ui-monospace, monospace;
   --text-xs: 0.8125rem;
   --text-xs--line-height: 1.55;
   --text-sm: 0.9375rem;

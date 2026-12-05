@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useRef, useState } from 'react';
+﻿import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
   GraduationCap,
   BookOpenCheck,
@@ -23,20 +23,44 @@ import {
 } from '@shared/types/index.js';
 import { TrainingLesson } from '@shared/types/training.js';
 import { api } from './api';
-import { LearningMap } from './pages/LearningMap';
-import { TrainingLab } from './pages/TrainingLab';
-import { KnowledgeGuide, KnowledgeSubTab } from './pages/KnowledgeGuide';
-import { Dashboard } from './pages/Dashboard';
-import { Workspace } from './pages/Workspace';
-import { HsAssistant } from './pages/HsAssistant';
-import { TaxCalculator } from './pages/TaxCalculator';
-import { Settings } from './pages/Settings';
 import { AuthPage } from './pages/AuthPage';
-import { ProfilePage } from './pages/ProfilePage';
-import { AdminPanel } from './pages/AdminPanel';
+import { LearningMap } from './pages/LearningMap';
+import type { KnowledgeSubTab } from './pages/KnowledgeGuide';
 import { MentorDrawer } from './components/MentorDrawer';
-import { HsQuizLab } from './components/HsQuizLab';
-import { CrisisDrillLab } from './components/CrisisDrillLab';
+
+// 非首屏重型业务页按需拆包懒加载，显著压缩登录页与首页首屏体积
+const TrainingLab = lazy(() => import('./pages/TrainingLab').then((m) => ({ default: m.TrainingLab })));
+const KnowledgeGuide = lazy(() =>
+  import('./pages/KnowledgeGuide').then((m) => ({ default: m.KnowledgeGuide }))
+);
+const Dashboard = lazy(() => import('./pages/Dashboard').then((m) => ({ default: m.Dashboard })));
+const Workspace = lazy(() => import('./pages/Workspace').then((m) => ({ default: m.Workspace })));
+const HsAssistant = lazy(() =>
+  import('./pages/HsAssistant').then((m) => ({ default: m.HsAssistant }))
+);
+const TaxCalculator = lazy(() =>
+  import('./pages/TaxCalculator').then((m) => ({ default: m.TaxCalculator }))
+);
+const Settings = lazy(() => import('./pages/Settings').then((m) => ({ default: m.Settings })));
+const ProfilePage = lazy(() =>
+  import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage }))
+);
+const AdminPanel = lazy(() =>
+  import('./pages/AdminPanel').then((m) => ({ default: m.AdminPanel }))
+);
+const HsQuizLab = lazy(() =>
+  import('./components/HsQuizLab').then((m) => ({ default: m.HsQuizLab }))
+);
+const CrisisDrillLab = lazy(() =>
+  import('./components/CrisisDrillLab').then((m) => ({ default: m.CrisisDrillLab }))
+);
+
+const PageChunkFallback: React.FC = () => (
+  <div className="p-16 flex flex-col items-center justify-center gap-2.5 text-slate-600 text-sm">
+    <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
+    <span>正在加载模块...</span>
+  </div>
+);
 
 type NavTab =
   | 'map'
@@ -436,8 +460,9 @@ export const App: React.FC = () => {
         </div>
       </header>
 
-      {/* 页面内容区 */}
+      {/* 页面内容区（非首屏重型模块按需懒加载） */}
       <div className="flex-1">
+        <Suspense fallback={<PageChunkFallback />}>
         {tab === 'map' && (
           <LearningMap
             key={currentUser.id}
@@ -609,10 +634,13 @@ export const App: React.FC = () => {
             onNotify={notify}
           />
         )}
+        </Suspense>
       </div>
 
-      {/* 随身报关老师傅抽屉 */}
-      <MentorDrawer context={tab === 'training' || tab === 'random_drill' ? mentorContext : undefined} />
+      {/* 随身报关老师傅抽屉：仅在学习与报关业务页展示，管理/个人/设置页自动收起防遮挡 */}
+      {tab !== 'admin' && tab !== 'profile' && tab !== 'settings' && (
+        <MentorDrawer context={tab === 'training' || tab === 'random_drill' ? mentorContext : undefined} />
+      )}
 
       {/* 轻量 Toast 提示 */}
       {toast && (

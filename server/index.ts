@@ -16,6 +16,7 @@ import { runDeclarationAudit } from '../shared/rules/auditEngine.js';
 import { calculateDeclarationTaxes } from '../shared/tax/taxCalculator.js';
 import {
   batchImportHsEntries,
+  canUserAccessUpload,
   createDeclarationFromTemplate,
   createDeclarationTemplate,
   deleteDeclaration,
@@ -27,6 +28,7 @@ import {
   incrementHsUsage,
   listDeclarations,
   listDeclarationTemplates,
+  recordUploadOwner,
   saveDeclaration,
   saveSettings,
   searchHsLibrary,
@@ -63,10 +65,31 @@ const PORT = Number(process.env.PORT || 8787);
 app.use(cors({ origin: true, credentials: true }));
 app.use(express.json({ limit: '15mb' }));
 app.use(attachAuthContext);
-app.use('/uploads', express.static(UPLOADS_DIR));
 app.use('/api/auth', authRouter);
 app.use('/api/admin', adminRouter);
 app.use('/api/training', trainingRouter);
+
+// 受保护的单据附件读取接口：必须登录且校验归属权限（防未登录下载商业发票/提单）
+app.get('/uploads/:filename', requireAuth, (req, res) => {
+  const rawName = String(req.params.filename || '');
+  const safeName = path.basename(rawName);
+  if (!safeName || safeName !== rawName) {
+    return res.status(400).json({ error: '非法文件名' });
+  }
+  const allowed = canUserAccessUpload(
+    safeName,
+    req.authUser!.id,
+    req.authUser!.role === 'admin'
+  );
+  if (!allowed) {
+    return res.status(403).json({ error: '无权访问该单据附件' });
+  }
+  const fullPath = path.join(UPLOADS_DIR, safeName);
+  if (!fs.existsSync(fullPath)) {
+    return res.status(404).json({ error: '附件不存在或已被清理' });
+  }
+  return res.sendFile(fullPath);
+});
 
 // 解决中文文件名编码问题
 const storage = multer.diskStorage({
@@ -266,6 +289,8 @@ app.post('/api/documents/extract', requireAuth, upload.single('file'), async (re
       uploadedAt: new Date().toISOString(),
       url: `/uploads/${req.file.filename}`,
     };
+
+    recordUploadOwner(req.file.filename, req.authUser!.id);
 
     const parsed = await parseUploadedFile(req.file.path, originalName, req.file.mimetype);
     const settings = getSettings();

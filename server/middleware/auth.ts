@@ -111,3 +111,58 @@ export function enforceAiQuota(req: Request, res: Response): boolean {
   }
   return true;
 }
+
+/**
+ * 轻量级内存滑窗限流器（零外部依赖，防公网撞库猜密码与脚本批量注册）
+ */
+export function createRateLimiter(options: {
+  windowMs: number;
+  max: number;
+  message: string;
+}) {
+  const hits = new Map<string, { count: number; resetAt: number }>();
+
+  const check = (key: string, now = Date.now()): { allowed: boolean; retryAfterSec: number } => {
+    // 控制内存占用，周期性清理已过期的 IP 记录
+    if (hits.size > 2000) {
+      for (const [k, v] of hits.entries()) {
+        if (v.resetAt <= now) hits.delete(k);
+      }
+    }
+    const existing = hits.get(key);
+    if (!existing || existing.resetAt <= now) {
+      hits.set(key, { count: 1, resetAt: now + options.windowMs });
+      return { allowed: true, retryAfterSec: 0 };
+    }
+    if (existing.count >= options.max) {
+      return {
+        allowed: false,
+        retryAfterSec: Math.max(1, Math.ceil((existing.resetAt - now) / 1000)),
+      };
+    }
+    existing.count += 1;
+    return { allowed: true, retryAfterSec: 0 };
+  };
+
+  const middleware = (req: Request, res: Response, next: NextFunction): void => {
+    const forwarded = req.headers['x-forwarded-for'];
+    const clientIp =
+      (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(',')[0]?.trim() ||
+      req.ip ||
+      req.socket?.remoteAddress ||
+      'unknown';
+    const result = check(clientIp);
+    if (!result.allowed) {
+      res.setHeader('Retry-After', String(result.retryAfterSec));
+      res.status(429).json({
+        error: options.message,
+        code: 'RATE_LIMITED',
+        retryAfterSeconds: result.retryAfterSec,
+      });
+      return;
+    }
+    next();
+  };
+
+  return { middleware, check, clear: () => hits.clear() };
+}

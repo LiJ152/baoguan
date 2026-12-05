@@ -18,11 +18,26 @@ import {
 } from '../db/userStore.js';
 import {
   clearSessionCookie,
+  createRateLimiter,
   requireAuth,
   setSessionCookie,
 } from '../middleware/auth.js';
 
 export const authRouter = Router();
+
+// 登录防暴力撞库：单 IP 每 15 分钟最多 20 次尝试
+const loginLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  message: '登录尝试过于频繁，请 15 分钟后再试',
+});
+
+// 自助注册防脚本刷号：单 IP 每小时最多注册 8 个账号
+const registerLimiter = createRateLimiter({
+  windowMs: 60 * 60 * 1000,
+  max: 8,
+  message: '当前 IP 注册过于频繁，请稍后再试或联系管理员开通账号',
+});
 
 // 1. 首屏引导状态（公开接口：判断是否需要初始化管理员、是否已登录、是否开放注册）
 authRouter.get('/bootstrap', (req, res) => {
@@ -68,8 +83,8 @@ authRouter.post('/setup-admin', (req, res) => {
   }
 });
 
-// 3. 访客自助注册（默认开放，管理员可在后台随时关闭）
-authRouter.post('/register', (req, res) => {
+// 3. 访客自助注册（默认开放，管理员可在后台随时关闭；带防刷限流）
+authRouter.post('/register', registerLimiter.middleware, (req, res) => {
   try {
     if (countUsers() === 0) {
       return res.status(400).json({ error: '系统尚未初始化，请先创建管理员主账号' });
@@ -99,8 +114,8 @@ authRouter.post('/register', (req, res) => {
   }
 });
 
-// 4. 账号密码登录
-authRouter.post('/login', (req, res) => {
+// 4. 账号密码登录（带防暴力撞库限流）
+authRouter.post('/login', loginLimiter.middleware, (req, res) => {
   try {
     const { username, password, rememberMe } = req.body as {
       username: string;

@@ -1,5 +1,8 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
+  canUserAccessUpload,
   db,
   deleteDeclaration,
   getDeclarationById,
@@ -9,10 +12,13 @@ import {
   listDeclarations,
   listMistakes,
   recordTrainingSubmission,
+  recordUploadOwner,
   saveDeclaration,
   saveLessonDraft,
   saveSettings,
+  UPLOADS_DIR,
 } from '../server/db/database.js';
+import { createRateLimiter } from '../server/middleware/auth.js';
 import {
   adminDeleteUser,
   adminGetUserDetail,
@@ -276,5 +282,66 @@ describe('用户系统、多用户隔离与密钥安全单测', () => {
     // XLSX 本质为 ZIP 包，前两字节必为 PK
     expect(excelBuf.subarray(0, 2).toString('utf8')).toBe('PK');
     expect(admin.role).toBe('admin');
+  });
+
+  it('单据附件严格按归属鉴权、删单自动清理孤立文件，且限流器准确拦截高频撞库', () => {
+    const admin = authenticateUser(`ut_adm_${suffix}`, 'Password123');
+    const userA = authenticateUser(`ut_a_${suffix}`, 'Password123');
+    const otherUser = createUser({
+      username: `ut_c_${suffix}`,
+      password: 'Password123',
+      displayName: '旁观学员',
+      role: 'learner',
+    });
+    createdUserIds.push(otherUser.id);
+
+    const fakeStored = `ut-upload-${suffix}.txt`;
+    const fakeFullPath = path.join(UPLOADS_DIR, fakeStored);
+    fs.writeFileSync(fakeFullPath, 'invoice test content', 'utf8');
+    recordUploadOwner(fakeStored, userA.id);
+
+    // 本人可读、管理员可读、他人不可读、路径穿越被拒
+    expect(canUserAccessUpload(fakeStored, userA.id, false)).toBe(true);
+    expect(canUserAccessUpload(fakeStored, admin.id, true)).toBe(true);
+    expect(canUserAccessUpload(fakeStored, otherUser.id, false)).toBe(false);
+    expect(canUserAccessUpload(`../${fakeStored}`, userA.id, false)).toBe(false);
+
+    // 绑定到学员 A 的报关单后删除该单，物理附件应被自动清理
+    const lesson1 = getLessonById('lesson-1')!;
+    const decWithAtt = saveDeclaration(
+      {
+        ...lesson1.initialDeclaration,
+        id: `dec-att-${suffix}`,
+        internalNo: `ATT-${suffix}`,
+        attachments: [
+          {
+            id: `att-${suffix}`,
+            fileName: 'invoice.txt',
+            storedName: fakeStored,
+            mimeType: 'text/plain',
+            size: 20,
+            docType: 'invoice',
+            uploadedAt: new Date().toISOString(),
+            url: `/uploads/${fakeStored}`,
+          },
+        ],
+      },
+      userA.id
+    );
+    expect(fs.existsSync(fakeFullPath)).toBe(true);
+    expect(deleteDeclaration(decWithAtt.id, userA.id)).toBe(true);
+    expect(fs.existsSync(fakeFullPath)).toBe(false);
+
+    // 限流器验证：窗口内超过上限即拦截，过窗口自动恢复
+    const limiter = createRateLimiter({ windowMs: 1000, max: 3, message: '请求太频繁' });
+    const t0 = 1_000_000;
+    expect(limiter.check('1.2.3.4', t0).allowed).toBe(true);
+    expect(limiter.check('1.2.3.4', t0 + 10).allowed).toBe(true);
+    expect(limiter.check('1.2.3.4', t0 + 20).allowed).toBe(true);
+    const blocked = limiter.check('1.2.3.4', t0 + 30);
+    expect(blocked.allowed).toBe(false);
+    expect(blocked.retryAfterSec).toBeGreaterThanOrEqual(1);
+    // 窗口过后恢复放行
+    expect(limiter.check('1.2.3.4', t0 + 1200).allowed).toBe(true);
   });
 });

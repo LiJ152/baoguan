@@ -190,6 +190,12 @@ function initSchema() {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS upload_owners (
+      stored_name TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
   `);
 
   // 平滑迁移老单用户库到多用户隔离结构（历史数据零丢失，全部自动归属首个管理员账号）
@@ -381,14 +387,83 @@ export function saveDeclaration(
   return normalized;
 }
 
+export function recordUploadOwner(storedName: string, userId: string): void {
+  const safeName = path.basename(String(storedName || ''));
+  if (!safeName) return;
+  db.prepare(
+    `INSERT INTO upload_owners (stored_name, user_id, created_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(stored_name) DO UPDATE SET user_id = excluded.user_id`
+  ).run(safeName, userId, new Date().toISOString());
+}
+
+/**
+ * 校验当前登录用户是否有权读取指定上传单据附件：
+ * - 管理员放行
+ * - 普通用户须为该附件上传者本人，或附件归属其名下报关单
+ */
+export function canUserAccessUpload(
+  storedName: string,
+  userId: string,
+  isAdmin: boolean
+): boolean {
+  const safeName = path.basename(String(storedName || ''));
+  if (!safeName || safeName !== storedName) return false;
+  if (isAdmin) return true;
+
+  const ownerRow = db
+    .prepare('SELECT user_id FROM upload_owners WHERE stored_name = ?')
+    .get(safeName) as { user_id: string } | undefined;
+  if (ownerRow) {
+    return ownerRow.user_id === userId;
+  }
+
+  // 兼容升级前的老附件：回查用户自己名下的报关单 JSON 中是否引用了该附件
+  const decRows = db
+    .prepare('SELECT payload FROM declarations WHERE user_id = ?')
+    .all(userId) as Array<{ payload: string }>;
+  return decRows.some((r) => r.payload.includes(safeName));
+}
+
+function cleanupOrphanUploads(storedNames: string[]): void {
+  if (storedNames.length === 0) return;
+  const remainingPayloads = db
+    .prepare('SELECT payload FROM declarations')
+    .all() as Array<{ payload: string }>;
+
+  for (const rawName of storedNames) {
+    const safeName = path.basename(String(rawName || ''));
+    if (!safeName) continue;
+    const stillReferenced = remainingPayloads.some((r) => r.payload.includes(safeName));
+    if (stillReferenced) continue;
+    db.prepare('DELETE FROM upload_owners WHERE stored_name = ?').run(safeName);
+    const fullPath = path.join(UPLOADS_DIR, safeName);
+    try {
+      if (fs.existsSync(fullPath)) {
+        fs.unlinkSync(fullPath);
+      }
+    } catch {
+      // 忽略文件系统占用错误，不影响删单主流程
+    }
+  }
+}
+
 export function deleteDeclaration(
   id: string,
   userId: string = DEFAULT_ADMIN_USER_ID
 ): boolean {
+  const existing = getDeclarationById(id, userId);
   const result = db
     .prepare('DELETE FROM declarations WHERE id = ? AND user_id = ?')
     .run(id, userId);
-  return Number(result.changes) > 0;
+  const deleted = Number(result.changes) > 0;
+  if (deleted && existing?.attachments?.length) {
+    const names = existing.attachments
+      .map((a) => a.storedName)
+      .filter((n): n is string => Boolean(n));
+    cleanupOrphanUploads(names);
+  }
+  return deleted;
 }
 
 export function duplicateDeclaration(
