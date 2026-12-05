@@ -270,6 +270,38 @@ app.post('/api/documents/extract', requireAuth, upload.single('file'), async (re
   }
 });
 
+// 粘贴单据纯文本直接 AI 提取（无需先存成文件，DeepSeek 原生友好）
+app.post('/api/documents/extract-text', requireAuth, async (req, res) => {
+  if (!enforceAiQuota(req, res)) return;
+  try {
+    const rawText = String(req.body?.text || '').trim();
+    if (rawText.length < 15) {
+      return res.status(400).json({ error: '请粘贴完整的商业发票、装箱单或提单文字内容（至少 15 字）' });
+    }
+    const direction: DeclarationDirection = req.body?.direction === 'export' ? 'export' : 'import';
+    const docType = (req.body?.docType as UploadedAttachment['docType']) || 'invoice';
+    const settings = getSettings();
+    const extraction = await extractDocumentWithAi(
+      settings.ai,
+      {
+        fileName: `粘贴文本_${docType}.txt`,
+        mimeType: 'text/plain',
+        kind: 'text',
+        extractedText: rawText.slice(0, 24000),
+      },
+      direction,
+      docType
+    );
+    recordAiUsage(req.authUser!.id, 'document_extract_text', extraction.mode);
+    res.json({
+      parsedPreview: rawText.slice(0, 3000),
+      extraction,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : '文本单据解析失败' });
+  }
+});
+
 // ==========================================
 // 单一窗口 Excel 导出
 // ==========================================

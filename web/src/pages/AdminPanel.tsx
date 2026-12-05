@@ -15,8 +15,12 @@ import {
   Save,
   Loader2,
   Settings2,
+  FileSpreadsheet,
+  Eye,
+  AlertTriangle,
 } from 'lucide-react';
 import {
+  AdminLearnerDetail,
   AdminOverviewStats,
   AdminUserSummary,
   PublicUser,
@@ -70,6 +74,35 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [resetTarget, setResetTarget] = useState<AdminUserSummary | null>(null);
   const [resetPassword, setResetPassword] = useState('');
   const [resetting, setResetting] = useState(false);
+
+  // 学员实训诊断详情弹窗 & Excel 导出状态
+  const [detailModal, setDetailModal] = useState<AdminLearnerDetail | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [exportingExcel, setExportingExcel] = useState(false);
+
+  const openLearnerDetail = async (userId: string) => {
+    setDetailLoading(true);
+    try {
+      const detail = await api.adminGetUserDetail(userId);
+      setDetailModal(detail);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '读取学员明细失败', 'error');
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const handleExportTeamExcel = async () => {
+    setExportingExcel(true);
+    try {
+      await api.adminDownloadTeamExcel();
+      onNotify('已导出《通关学院团队实训成绩表.xlsx》', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '导出失败', 'error');
+    } finally {
+      setExportingExcel(false);
+    }
+  };
 
   const loadAll = async (kw = search) => {
     setLoading(true);
@@ -226,7 +259,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             查看全员练单进度、管理学员账号与权限，并控制 DeepSeek AI 共享配额
           </p>
         </div>
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            disabled={exportingExcel}
+            onClick={() => void handleExportTeamExcel()}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-sm font-semibold text-emerald-800 disabled:opacity-60"
+          >
+            {exportingExcel ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileSpreadsheet className="w-4 h-4" />}
+            导出团队成绩表 (.xlsx)
+          </button>
           <button
             type="button"
             onClick={onOpenAiSettings}
@@ -496,6 +538,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
                       <td className="py-3 px-4">
                         <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            disabled={detailLoading}
+                            onClick={() => void openLearnerDetail(u.id)}
+                            title="查看该学员逐关进度与薄弱项明细"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-800 text-xs font-semibold"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            明细
+                          </button>
                           <button
                             type="button"
                             onClick={() => openEditModal(u)}
@@ -783,6 +835,160 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* 弹窗 4：单个学员实训诊断明细（逐关成绩 + 5 维薄弱项 + 未掌握错题） */}
+      {detailModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between shrink-0 bg-slate-50">
+              <div className="flex items-center gap-3">
+                <div
+                  className="w-10 h-10 rounded-xl flex items-center justify-center text-white font-bold text-base"
+                  style={{ backgroundColor: detailModal.user.avatarColor }}
+                >
+                  {(detailModal.user.displayName || detailModal.user.username).slice(0, 1).toUpperCase()}
+                </div>
+                <div>
+                  <div className="font-bold text-slate-900 text-base flex items-center gap-2">
+                    <span>{detailModal.user.displayName}</span>
+                    <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800">
+                      Lv.{detailModal.rankLevel} {detailModal.rankTitle}
+                    </span>
+                  </div>
+                  <div className="text-xs text-slate-600 mt-0.5">
+                    @{detailModal.user.username}
+                    {detailModal.user.department ? ` · ${detailModal.user.department}` : ''}
+                    {' · '}已通关 {detailModal.passedCount}/{detailModal.totalLessons} 关 · 均分{' '}
+                    {detailModal.averageScore} 分 · 真单 {detailModal.declarationsCount} 票
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailModal(null)}
+                className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-200"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-5 text-sm">
+              {/* 8 关逐关通关网格 */}
+              <div>
+                <div className="font-bold text-slate-900 text-sm mb-2.5">8 大实战关卡逐关进度</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {detailModal.lessons.map((l) => (
+                    <div
+                      key={l.id}
+                      className={`p-3 rounded-xl border flex items-center justify-between gap-2 ${
+                        l.status === 'passed'
+                          ? 'bg-emerald-50/70 border-emerald-200'
+                          : l.attempts > 0
+                            ? 'bg-amber-50/60 border-amber-200'
+                            : 'bg-slate-50 border-slate-200'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold text-slate-900 text-xs truncate">
+                          第 {l.order} 关：{l.title.replace(/^第\s*\d+\s*关[：:]\s*/, '')}
+                        </div>
+                        <div className="text-xs text-slate-600 mt-0.5">
+                          练习 {l.attempts} 次
+                          {l.lastPracticedAt ? ` · ${formatTime(l.lastPracticedAt).slice(5, 16)}` : ''}
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-md text-xs font-bold font-mono ${
+                            l.status === 'passed'
+                              ? 'bg-emerald-600 text-white'
+                              : l.attempts > 0
+                                ? 'bg-amber-500 text-white'
+                                : 'bg-slate-200 text-slate-700'
+                          }`}
+                        >
+                          {l.status === 'passed'
+                            ? `通关 ${l.bestScore}分`
+                            : l.attempts > 0
+                              ? `最高 ${l.bestScore}分`
+                              : '未开始'}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* 5 维能力条 + 最弱项提示 */}
+              <div>
+                <div className="flex items-center justify-between mb-2.5">
+                  <span className="font-bold text-slate-900 text-sm">5 维实战能力诊断</span>
+                  <span className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full">
+                    建议重点辅导：{detailModal.weakestLabel}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-5 gap-2.5">
+                  {detailModal.abilityDimensions.map((d) => (
+                    <div
+                      key={d.key}
+                      className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 text-center"
+                    >
+                      <div className="text-xs font-semibold text-slate-700">{d.label}</div>
+                      <div className="font-mono text-lg font-extrabold text-slate-900 mt-1">
+                        {d.score}
+                      </div>
+                      <div className="h-1.5 rounded-full bg-slate-200 overflow-hidden mt-1.5">
+                        <div
+                          className={`h-full rounded-full ${
+                            d.score >= 80
+                              ? 'bg-emerald-500'
+                              : d.score >= 50
+                                ? 'bg-blue-600'
+                                : 'bg-amber-500'
+                          }`}
+                          style={{ width: `${Math.min(100, d.score)}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* 待巩固错题清单 */}
+              <div>
+                <div className="font-bold text-slate-900 text-sm mb-2 flex items-center gap-1.5">
+                  <AlertTriangle className="w-4 h-4 text-amber-600" />
+                  尚未掌握的错题（{detailModal.unmasteredMistakes}）
+                </div>
+                {detailModal.unmasteredMistakeList.length === 0 ? (
+                  <div className="p-4 rounded-xl bg-emerald-50/60 border border-emerald-200 text-xs text-emerald-800 text-center">
+                    当前无待复习错题，表现很稳！
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {detailModal.unmasteredMistakeList.map((m) => (
+                      <div
+                        key={m.id}
+                        className="p-3 rounded-xl border border-amber-200/80 bg-amber-50/40 flex items-center justify-between gap-3 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-900 truncate">{m.title}</div>
+                          <div className="text-slate-600 mt-0.5">
+                            {m.category} · 来自「{m.lessonTitle}」
+                          </div>
+                        </div>
+                        <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 font-semibold shrink-0">
+                          错 {m.wrongCount} 次
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
         </div>
       )}

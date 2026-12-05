@@ -158,8 +158,12 @@ export const Settings: React.FC<SettingsProps> = ({ currentUser, onSettingsUpdat
               </div>
             </div>
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
-              <div className="text-xs text-slate-600">密钥安全保护</div>
-              <div className="font-semibold text-slate-900 mt-0.5">后台加密托管，无需自己填 Key</div>
+              <div className="text-xs text-slate-600">单据识别支持范围</div>
+              <div className="font-semibold text-slate-900 mt-0.5">
+                {settings.visionConfigured
+                  ? '支持文字 / Excel / PDF 与照片直读'
+                  : '支持粘文字 / Excel / 文本 PDF'}
+              </div>
             </div>
           </div>
         </div>
@@ -266,6 +270,71 @@ export const Settings: React.FC<SettingsProps> = ({ currentUser, onSettingsUpdat
           />
           未填写 API Key 时允许使用「本地演示解析模式」体验上传提取流程
         </label>
+
+        {/* 可选：图片与扫描件视觉辅助模型（主模型用 DeepSeek 纯文本时可加挂） */}
+        <details className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs">
+          <summary className="cursor-pointer font-semibold text-slate-800 select-none">
+            进阶选填：图片 / 扫描件视觉辅助模型（用 DeepSeek 纯文本做主力时，加配视觉模型可直读单据照片）
+          </summary>
+          <p className="text-slate-600 mt-2 leading-relaxed">
+            留空不影响日常审单、出题与 Excel/文字识单；填写后，仅在上传照片截图或纯图片扫描 PDF 时自动调用此处视觉模型。
+          </p>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">视觉接口协议</label>
+              <select
+                value={settings.ai.visionProvider || 'openai_compatible'}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    ai: {
+                      ...settings.ai,
+                      visionProvider: e.target.value as AppSettings['ai']['provider'],
+                    },
+                  })
+                }
+                className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white"
+              >
+                <option value="openai_compatible">OpenAI 兼容视觉（通义千问 VL / 豆包视觉 / GPT-4o）</option>
+                <option value="gemini">Google Gemini 原生（直读照片与扫描 PDF）</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">视觉模型名称</label>
+              <input
+                value={settings.ai.visionModel || ''}
+                onChange={(e) =>
+                  setSettings({ ...settings, ai: { ...settings.ai, visionModel: e.target.value } })
+                }
+                placeholder="如 qwen-vl-max / gemini-2.5-flash"
+                className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">视觉 API Base URL</label>
+              <input
+                value={settings.ai.visionBaseUrl || ''}
+                onChange={(e) =>
+                  setSettings({ ...settings, ai: { ...settings.ai, visionBaseUrl: e.target.value } })
+                }
+                placeholder="留空则沿用主 Base URL"
+                className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">视觉 API Key（留空则复用主 Key）</label>
+              <input
+                type="password"
+                value={settings.ai.visionApiKey || ''}
+                onChange={(e) =>
+                  setSettings({ ...settings, ai: { ...settings.ai, visionApiKey: e.target.value } })
+                }
+                placeholder="如视觉模型来自另一平台则填此处 Key"
+                className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white font-mono"
+              />
+            </div>
+          </div>
+        </details>
 
         {testResult && (
           <div

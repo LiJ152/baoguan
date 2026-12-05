@@ -1,4 +1,5 @@
 import {
+  AdminLearnerDetail,
   AdminOverviewStats,
   AdminUserSummary,
   AppSettings,
@@ -51,7 +52,7 @@ export interface AiHsSuggestion {
 }
 
 export interface ExtractResponse {
-  attachment: UploadedAttachment;
+  attachment?: UploadedAttachment;
   parsedPreview: string;
   extraction: {
     mode: 'live_ai' | 'demo_fallback';
@@ -170,6 +171,24 @@ export const api = {
     const sp = new URLSearchParams();
     if (q) sp.set('q', q);
     return request<AdminUserSummary[]>(`/api/admin/users?${sp.toString()}`);
+  },
+
+  adminGetUserDetail(id: string) {
+    return request<AdminLearnerDetail>(`/api/admin/users/${id}/detail`);
+  },
+
+  async adminDownloadTeamExcel() {
+    const res = await fetch('/api/admin/export/excel', { credentials: 'same-origin' });
+    if (!res.ok) throw new Error('导出团队实训成绩表失败');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `通关学院_团队实训成绩表_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
   },
 
   adminCreateUser(payload: {
@@ -293,6 +312,14 @@ export const api = {
     return request<ExtractResponse>('/api/documents/extract', {
       method: 'POST',
       body: fd,
+    });
+  },
+
+  extractDocumentText(text: string, direction: DeclarationDirection, docType: string) {
+    return request<ExtractResponse>('/api/documents/extract-text', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, direction, docType }),
     });
   },
 

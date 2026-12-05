@@ -548,7 +548,11 @@ export const App: React.FC = () => {
             </div>
 
             {toolSubTab === 'hs' && (
-              <HsAssistant onHsCountChange={() => refreshHs()} onNotify={notify} />
+              <HsAssistant
+                isAdmin={isAdmin}
+                onHsCountChange={() => refreshHs()}
+                onNotify={notify}
+              />
             )}
             {toolSubTab === 'tax' && <TaxCalculator />}
             {toolSubTab === 'free_dashboard' && (
@@ -580,6 +584,8 @@ export const App: React.FC = () => {
           <ProfilePage
             user={currentUser}
             onUserUpdated={(updated) => setCurrentUser(updated)}
+            onStartRandomDrill={handleStartRandomDrill}
+            onStartHsQuiz={handleStartHsQuiz}
             onLogout={() => void handleLogout()}
             onNotify={notify}
           />

@@ -19,11 +19,16 @@ import {
 import { AiHsSuggestion, api } from '../api';
 
 interface HsAssistantProps {
+  isAdmin?: boolean;
   onHsCountChange: (count: number) => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
-export const HsAssistant: React.FC<HsAssistantProps> = ({ onHsCountChange, onNotify }) => {
+export const HsAssistant: React.FC<HsAssistantProps> = ({
+  isAdmin = true,
+  onHsCountChange,
+  onNotify,
+}) => {
   const [query, setQuery] = useState('');
   const [direction, setDirection] = useState<DeclarationDirection>('import');
   const [localList, setLocalList] = useState<HsLibraryEntry[]>([]);
@@ -140,9 +145,13 @@ export const HsAssistant: React.FC<HsAssistantProps> = ({ onHsCountChange, onNot
 
   const handleDelete = async (id: string, name: string) => {
     if (!window.confirm(`确定从本地归类库移除「${name}」吗？`)) return;
-    await api.deleteHs(id);
-    onNotify('已移除归类词条', 'info');
-    void loadLocal(query);
+    try {
+      await api.deleteHs(id);
+      onNotify('已移除归类词条', 'info');
+      void loadLocal(query);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '移除失败', 'error');
+    }
   };
 
   return (
@@ -275,13 +284,15 @@ export const HsAssistant: React.FC<HsAssistantProps> = ({ onHsCountChange, onNot
                     {entry.enName && <span className="text-xs font-normal text-slate-600 ml-2">{entry.enName}</span>}
                   </div>
                 </div>
-                <button
-                  onClick={() => void handleDelete(entry.id, entry.name)}
-                  className="p-1.5 text-slate-600 hover:text-red-500 rounded"
-                  title="删除"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                {isAdmin && (
+                  <button
+                    onClick={() => void handleDelete(entry.id, entry.name)}
+                    className="p-1.5 text-slate-600 hover:text-red-500 rounded"
+                    title="删除（仅管理员）"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
               </div>
 
               <div className="flex flex-wrap gap-1.5 text-xs">

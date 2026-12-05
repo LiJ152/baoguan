@@ -15,6 +15,7 @@ import {
 } from '../server/db/database.js';
 import {
   adminDeleteUser,
+  adminGetUserDetail,
   adminResetUserPassword,
   adminUpdateUser,
   authenticateUser,
@@ -29,6 +30,8 @@ import {
   revokeSessionByToken,
   verifyPassword,
 } from '../server/db/userStore.js';
+import { extractDocumentWithAi } from '../server/services/ai/aiService.js';
+import { exportTeamTrainingExcel } from '../server/services/exporter/teamReportExporter.js';
 import { getLessonById } from '../shared/training/lessons.js';
 import { gradeLessonSubmission } from '../shared/training/gradingEngine.js';
 
@@ -207,5 +210,71 @@ describe('用户系统、多用户隔离与密钥安全单测', () => {
 
     adminDeleteUser(admin.id, userB.id);
     expect(() => authenticateUser(`ut_b_${suffix}`, 'ResetPass789')).toThrow(/不正确/);
+  });
+
+  it('视觉辅助模型密钥同样对普通学员脱敏，且纯文本 DeepSeek 遇图片返回中文指引', async () => {
+    const admin = authenticateUser(`ut_adm_${suffix}`, 'Password123');
+    const userA = authenticateUser(`ut_a_${suffix}`, 'Password123');
+
+    saveSettings({
+      ...originalSettings,
+      ai: {
+        ...originalSettings.ai,
+        provider: 'openai_compatible',
+        baseUrl: 'https://api.deepseek.com/v1',
+        model: 'deepseek-chat',
+        apiKey: 'sk-deepseek-main-test',
+        visionProvider: 'openai_compatible',
+        visionBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+        visionModel: 'qwen-vl-max',
+        visionApiKey: 'sk-vision-secret-test',
+      },
+      teamPolicy: {
+        allowSelfRegister: true,
+        shareAiWithLearners: true,
+        defaultDailyAiLimit: 30,
+      },
+    });
+
+    const learnerView = getSettingsForUser(userA);
+    expect(learnerView.ai.apiKey).toBe('');
+    expect(learnerView.ai.visionApiKey).toBe('');
+    expect(learnerView.visionConfigured).toBe(true);
+
+    // 未配视觉模型时，纯文本 DeepSeek 收到图片应直接给出清晰中文指引
+    await expect(
+      extractDocumentWithAi(
+        {
+          provider: 'openai_compatible',
+          presetName: 'DeepSeek',
+          baseUrl: 'https://api.deepseek.com/v1',
+          apiKey: 'sk-deepseek-main-test',
+          model: 'deepseek-chat',
+          enableDemoFallback: false,
+        },
+        {
+          fileName: 'invoice_photo.jpg',
+          mimeType: 'image/jpeg',
+          kind: 'image',
+          extractedText: '',
+          base64Data: 'ZmFrZQ==',
+        },
+        'import',
+        'invoice'
+      )
+    ).rejects.toThrow(/纯文本大模型|粘贴文字/);
+
+    // 管理员查看学员明细与导出团队成绩 Excel
+    const detail = adminGetUserDetail(userA.id);
+    expect(detail).not.toBeNull();
+    expect(detail!.lessons.length).toBe(8);
+    expect(detail!.abilityDimensions.length).toBe(5);
+    expect(detail!.unmasteredMistakes).toBeGreaterThan(0);
+
+    const excelBuf = await exportTeamTrainingExcel();
+    expect(excelBuf.length).toBeGreaterThan(2000);
+    // XLSX 本质为 ZIP 包，前两字节必为 PK
+    expect(excelBuf.subarray(0, 2).toString('utf8')).toBe('PK');
+    expect(admin.role).toBe('admin');
   });
 });

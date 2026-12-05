@@ -161,7 +161,7 @@ export const AbilityRadarCard: React.FC<AbilityRadarCardProps> = ({
               onClick={() =>
                 onStartWeakestDrill(radar.weakestActionType, radar.weakestFocusCategory)
               }
-              className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0f294a] hover:bg-blue-900 text-white text-xs font-bold whitespace-nowrap transition-colors"
+              className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0f294a] hover:bg-blue-900 text-white! text-xs font-bold whitespace-nowrap transition-colors"
             >
               {radar.weakestActionType === 'hs_quiz'
                 ? '去刷 5 道 HS 归类快训 →'
@@ -219,7 +219,20 @@ export const AbilityRadarCard: React.FC<AbilityRadarCardProps> = ({
                       {sub.lessonTitle.replace(/^第\s*\d+\s*关[：:]\s*/, '')}
                     </div>
                     <div className="flex items-center gap-2 text-slate-600 mt-0.5">
-                      <span>{sub.submittedAt.slice(5, 16).replace('T', ' ')}</span>
+                      <span>
+                        {(() => {
+                          const d = new Date(sub.submittedAt);
+                          return Number.isNaN(d.getTime())
+                            ? sub.submittedAt.slice(5, 16).replace('T', ' ')
+                            : d.toLocaleString('zh-CN', {
+                                month: '2-digit',
+                                day: '2-digit',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                                hour12: false,
+                              });
+                        })()}
+                      </span>
                       {sub.elapsedSeconds ? (
                         <span className="inline-flex items-center gap-0.5 font-mono">
                           <Clock className="w-3 h-3" />

@@ -61,9 +61,16 @@ export const Workspace: React.FC<WorkspaceProps> = ({
 
   // 单据上传与提取状态
   const [docType, setDocType] = useState<'invoice' | 'packing_list' | 'bill_of_lading' | 'contract'>('invoice');
+  const [extractMode, setExtractMode] = useState<'file' | 'text'>('file');
+  const [pastedText, setPastedText] = useState('');
   const [extracting, setExtracting] = useState(false);
   const [lastExtract, setLastExtract] = useState<ExtractResponse | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // 未保存脏状态与本地草稿防丢
+  const savedSnapshotRef = useRef<string>('');
+  const [recoverableDraft, setRecoverableDraft] = useState<Declaration | null>(null);
+  const draftStorageKey = `tg_workspace_draft_${declarationId}`;
 
   // AI 深度复核
   const [aiAuditLoading, setAiAuditLoading] = useState(false);
@@ -86,12 +93,57 @@ export const Workspace: React.FC<WorkspaceProps> = ({
     setLoading(true);
     setAiIssues([]);
     setLastExtract(null);
+    setRecoverableDraft(null);
     void api
       .getDeclaration(declarationId)
-      .then(setDec)
+      .then((loaded) => {
+        setDec(loaded);
+        const snap = JSON.stringify(loaded);
+        savedSnapshotRef.current = snap;
+        try {
+          const cached = window.sessionStorage.getItem(draftStorageKey);
+          if (cached && cached !== snap) {
+            const parsed = JSON.parse(cached) as Declaration;
+            if (parsed && parsed.id === loaded.id) {
+              setRecoverableDraft(parsed);
+            }
+          }
+        } catch {
+          // ignore
+        }
+      })
       .catch((err) => onNotify(err instanceof Error ? err.message : '加载报关单失败', 'error'))
       .finally(() => setLoading(false));
   }, [declarationId]);
+
+  const isDirty = useMemo(() => {
+    if (!dec || !savedSnapshotRef.current) return false;
+    return JSON.stringify(dec) !== savedSnapshotRef.current;
+  }, [dec]);
+
+  // 自动将未保存修改防抖暂存到 sessionStorage，防意外刷新丢失
+  useEffect(() => {
+    if (!dec || !isDirty) return;
+    const timer = window.setTimeout(() => {
+      try {
+        window.sessionStorage.setItem(draftStorageKey, JSON.stringify(dec));
+      } catch {
+        // ignore quota
+      }
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [dec, isDirty, draftStorageKey]);
+
+  // 关闭/刷新标签页前防误触提醒
+  useEffect(() => {
+    if (!isDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [isDirty]);
 
   const ruleAudit = useMemo(() => {
     if (!dec) return null;
@@ -170,12 +222,27 @@ export const Workspace: React.FC<WorkspaceProps> = ({
     try {
       const saved = await api.updateDeclaration(dec.id, dec);
       setDec(saved);
-      onNotify('报关单已保存到本机数据库', 'success');
+      savedSnapshotRef.current = JSON.stringify(saved);
+      setRecoverableDraft(null);
+      try {
+        window.sessionStorage.removeItem(draftStorageKey);
+      } catch {
+        // ignore
+      }
+      onNotify('报关单已保存', 'success');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : '保存失败', 'error');
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleBackSafely = () => {
+    if (isDirty) {
+      const leave = window.confirm('当前报关单还有尚未保存的修改，确定放弃修改并返回台账吗？（本地已暂存，重新打开仍可恢复）');
+      if (!leave) return;
+    }
+    onBack();
   };
 
   const handleExportExcel = async () => {
@@ -211,14 +278,16 @@ export const Workspace: React.FC<WorkspaceProps> = ({
     try {
       const res = await api.extractDocument(file, dec.direction, docType);
       setLastExtract(res);
-      setDec((prev) =>
-        prev
-          ? {
-              ...prev,
-              attachments: [res.attachment, ...(prev.attachments || [])],
-            }
-          : prev
-      );
+      if (res.attachment) {
+        setDec((prev) =>
+          prev
+            ? {
+                ...prev,
+                attachments: [res.attachment!, ...(prev.attachments || [])],
+              }
+            : prev
+        );
+      }
       if (res.extraction.notice) {
         onNotify(res.extraction.notice, 'info');
       } else {
@@ -226,6 +295,28 @@ export const Workspace: React.FC<WorkspaceProps> = ({
       }
     } catch (err) {
       onNotify(err instanceof Error ? err.message : '单据上传解析失败', 'error');
+    } finally {
+      setExtracting(false);
+    }
+  };
+
+  const handleTextExtract = async () => {
+    const clean = pastedText.trim();
+    if (clean.length < 15) {
+      onNotify('请先粘贴完整的商业发票、装箱单或提单文字（至少 15 字）', 'info');
+      return;
+    }
+    setExtracting(true);
+    try {
+      const res = await api.extractDocumentText(clean, dec.direction, docType);
+      setLastExtract(res);
+      if (res.extraction.notice) {
+        onNotify(res.extraction.notice, 'info');
+      } else {
+        onNotify(res.extraction.rawSummary || '文字单据提取完成，请核对后点击一键回填', 'success');
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '文字解析失败', 'error');
     } finally {
       setExtracting(false);
     }
@@ -376,7 +467,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
       <div className="bg-white border-b border-slate-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-2.5">
           <button
-            onClick={onBack}
+            onClick={handleBackSafely}
             className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900 px-2 py-1.5 rounded-lg hover:bg-slate-100"
           >
             <ArrowLeft className="w-4 h-4" /> 返回台账
@@ -454,58 +545,141 @@ export const Workspace: React.FC<WorkspaceProps> = ({
           <button
             onClick={() => void handleSave()}
             disabled={saving}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-xs"
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white! rounded-lg shadow-xs transition-colors ${
+              isDirty ? 'bg-amber-600 hover:bg-amber-700' : 'bg-blue-600 hover:bg-blue-700'
+            }`}
           >
-            <Save className="w-3.5 h-3.5" /> {saving ? '保存中...' : '保存'}
+            <Save className="w-3.5 h-3.5" />
+            {saving ? '保存中...' : isDirty ? '保存改动*' : '已保存'}
           </button>
         </div>
       </div>
+
+      {recoverableDraft && (
+        <div className="bg-amber-50 border-b border-amber-200 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950 shrink-0">
+          <span>检测到本报关单上次有未保存的本地暂存草稿，是否一键恢复？</span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setDec(recoverableDraft);
+                setRecoverableDraft(null);
+                onNotify('已恢复上次未保存草稿，核对后请点「保存改动」', 'info');
+              }}
+              className="px-2.5 py-1 rounded-md bg-amber-600 hover:bg-amber-700 text-white! font-semibold"
+            >
+              一键恢复草稿
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setRecoverableDraft(null);
+                try {
+                  window.sessionStorage.removeItem(draftStorageKey);
+                } catch {
+                  // ignore
+                }
+              }}
+              className="px-2.5 py-1 rounded-md border border-amber-300 bg-white hover:bg-amber-100 text-amber-900 font-medium"
+            >
+              忽略并清除
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 三栏主体区域 */}
       <div className="flex-1 flex overflow-hidden">
         {/* 左栏：原始单据 AI 提取 + 三单交叉核对表 */}
         {showLeftPanel && (
           <aside className="w-64 shrink-0 bg-white border-r border-slate-200 flex flex-col overflow-y-auto p-3.5 space-y-4">
-            {/* 上传与 AI 提取 */}
+            {/* 上传 / 粘贴文字 AI 提取 */}
             <div className="space-y-2.5">
-              <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                <Upload className="w-4 h-4 text-blue-600" /> 原始单据上传 & AI 提取
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                  <Upload className="w-4 h-4 text-blue-600" /> 原始单据 AI 提取
+                </div>
+                <div className="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setExtractMode('file')}
+                    className={`px-2 py-0.5 rounded-md font-semibold transition-colors ${
+                      extractMode === 'file' ? 'bg-blue-600 text-white!' : 'text-slate-700'
+                    }`}
+                  >
+                    传文件
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setExtractMode('text')}
+                    className={`px-2 py-0.5 rounded-md font-semibold transition-colors ${
+                      extractMode === 'text' ? 'bg-blue-600 text-white!' : 'text-slate-700'
+                    }`}
+                  >
+                    粘文字
+                  </button>
+                </div>
               </div>
-              <div className="flex gap-1.5">
-                <select
-                  value={docType}
-                  onChange={(e) => setDocType(e.target.value as typeof docType)}
-                  className="flex-1 text-xs border border-slate-300 rounded-lg px-2 py-1.5 bg-white"
-                >
-                  <option value="invoice">商业发票 (Invoice)</option>
-                  <option value="packing_list">装箱单 (Packing List)</option>
-                  <option value="bill_of_lading">提运单 (B/L / AWB)</option>
-                  <option value="contract">外贸合同 (Contract)</option>
-                </select>
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={extracting}
-                  className="px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg inline-flex items-center gap-1 shrink-0"
-                >
-                  {extracting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-                  选文件
-                </button>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.csv,.txt"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) void handleFileUpload(f);
-                    e.target.value = '';
-                  }}
-                />
-              </div>
-              <p className="text-xs text-slate-600">
-                支持 PDF、图片截图、Excel 表格；上传后自动提取表头、商品明细与三单核对数据
-              </p>
+
+              <select
+                value={docType}
+                onChange={(e) => setDocType(e.target.value as typeof docType)}
+                className="w-full text-xs border border-slate-300 rounded-lg px-2 py-1.5 bg-white"
+              >
+                <option value="invoice">商业发票 (Invoice)</option>
+                <option value="packing_list">装箱单 (Packing List)</option>
+                <option value="bill_of_lading">提运单 (B/L / AWB)</option>
+                <option value="contract">外贸合同 (Contract)</option>
+              </select>
+
+              {extractMode === 'file' ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={extracting}
+                    className="w-full px-3 py-2 text-xs font-semibold text-white! bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg inline-flex items-center justify-center gap-1.5"
+                  >
+                    {extracting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                    {extracting ? '正在识别单据...' : '选择单据文件（PDF / Excel / 文本 / 图）'}
+                  </button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.csv,.txt"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void handleFileUpload(f);
+                      e.target.value = '';
+                    }}
+                  />
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    {settings?.visionConfigured
+                      ? '已支持文本 PDF、Excel 及单据照片/截图直读。'
+                      : '当前主模型为纯文本模式：推荐传 Excel / 可复制文字的 PDF，或点右上角「粘文字」直接粘贴内容；拍照片直读需管理员在设置补充视觉模型。'}
+                  </p>
+                </>
+              ) : (
+                <div className="space-y-2">
+                  <textarea
+                    rows={5}
+                    value={pastedText}
+                    onChange={(e) => setPastedText(e.target.value)}
+                    placeholder="直接粘贴邮件、微信或 PDF 里复制出来的英文发票/箱单/提单文字..."
+                    className="w-full text-xs border border-slate-300 rounded-lg p-2 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono leading-relaxed"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleTextExtract()}
+                    disabled={extracting || pastedText.trim().length < 15}
+                    className="w-full px-3 py-2 text-xs font-semibold text-white! bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg inline-flex items-center justify-center gap-1.5"
+                  >
+                    {extracting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                    {extracting ? 'AI 正在提取...' : 'AI 一键提取文字单据'}
+                  </button>
+                </div>
+              )}
 
               {lastExtract && (
                 <div className="p-3 rounded-lg bg-blue-50/70 border border-blue-200 space-y-2 text-xs">
@@ -516,7 +690,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                     </span>
                   </div>
                   <p className="text-xs text-slate-700">{lastExtract.extraction.rawSummary}</p>
-                  {lastExtract.attachment.mimeType.startsWith('image/') && (
+                  {lastExtract.attachment?.mimeType.startsWith('image/') && (
                     <img
                       src={lastExtract.attachment.url}
                       alt={lastExtract.attachment.fileName}

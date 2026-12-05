@@ -4,11 +4,13 @@ import { getSettings, saveSettings } from '../db/database.js';
 import {
   adminDeleteUser,
   adminGetOverviewStats,
+  adminGetUserDetail,
   adminListUsersWithStats,
   adminResetUserPassword,
   adminUpdateUser,
   createUser,
 } from '../db/userStore.js';
+import { exportTeamTrainingExcel } from '../services/exporter/teamReportExporter.js';
 import { requireAdmin, requireAuth } from '../middleware/auth.js';
 
 export const adminRouter = Router();
@@ -23,6 +25,28 @@ adminRouter.get('/overview', (_req, res) => {
 adminRouter.get('/users', (req, res) => {
   const q = typeof req.query.q === 'string' ? req.query.q : '';
   res.json(adminListUsersWithStats(q));
+});
+
+adminRouter.get('/users/:id/detail', (req, res) => {
+  const detail = adminGetUserDetail(String(req.params.id));
+  if (!detail) return res.status(404).json({ error: '学员不存在' });
+  res.json(detail);
+});
+
+adminRouter.get('/export/excel', async (_req, res) => {
+  try {
+    const buf = await exportTeamTrainingExcel();
+    const dateStr = new Date().toISOString().slice(0, 10);
+    const fileName = encodeURIComponent(`通关学院_团队实训成绩表_${dateStr}.xlsx`);
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${fileName}`);
+    res.send(buf);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : '导出团队成绩表失败' });
+  }
 });
 
 adminRouter.post('/users', (req, res) => {

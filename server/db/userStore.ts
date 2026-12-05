@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import {
+  AdminLearnerDetail,
   AdminOverviewStats,
   AdminUserSummary,
   AppSettings,
@@ -10,7 +11,13 @@ import {
   UserStatus,
 } from '../../shared/types/index.js';
 import { TRAINING_LESSONS } from '../../shared/training/lessons.js';
-import { db, DEFAULT_ADMIN_USER_ID, getSettings } from './database.js';
+import {
+  db,
+  DEFAULT_ADMIN_USER_ID,
+  getSettings,
+  getTrainingOverview,
+  listMistakes,
+} from './database.js';
 
 const AVATAR_COLORS = [
   '#1d4ed8',
@@ -476,10 +483,22 @@ export function checkUserAiAccess(user: PublicUser): {
   return { allowed: true, usedToday, dailyLimit, aiConfigured };
 }
 
+function isVisionReady(ai: AppSettings['ai']): boolean {
+  const hasMainKey = Boolean(ai.apiKey?.trim());
+  const hasDedicatedVision = Boolean(
+    ai.visionModel?.trim() && (ai.visionApiKey?.trim() || ai.apiKey?.trim())
+  );
+  if (hasDedicatedVision) return true;
+  if (!hasMainKey) return false;
+  if (ai.provider === 'gemini') return true;
+  const m = (ai.model || '').toLowerCase();
+  return /vl|vision|gpt-4o|gpt-4\.1|claude-3|doubao-.*vision|qwen.*vl/i.test(m);
+}
+
 /**
  * 按当前用户角色返回系统设置：
  * - 管理员：拿到完整配置（含 API Key 以便管理维护）
- * - 普通学员：严格剔除真实 apiKey，仅返回只读状态与今日 AI 额度
+ * - 普通学员：严格剔除真实 apiKey 与 visionApiKey，仅返回只读状态与今日 AI 额度
  */
 export function getSettingsForUser(user: PublicUser): AppSettings {
   const full = getSettings();
@@ -489,6 +508,7 @@ export function getSettingsForUser(user: PublicUser): AppSettings {
     defaultDailyAiLimit: 30,
   };
   const aiConfigured = Boolean(full.ai.apiKey?.trim());
+  const visionConfigured = isVisionReady(full.ai);
   const usedToday = getUserDailyAiUsage(user.id);
   const dailyLimit = getEffectiveAiDailyLimit(user, policy);
 
@@ -496,6 +516,7 @@ export function getSettingsForUser(user: PublicUser): AppSettings {
     return {
       ...full,
       aiConfigured,
+      visionConfigured,
       aiManagedByAdmin: false,
       myAiUsageToday: usedToday,
       myAiDailyLimit: -1,
@@ -507,8 +528,10 @@ export function getSettingsForUser(user: PublicUser): AppSettings {
     ai: {
       ...full.ai,
       apiKey: '', // 绝不向普通学员泄露真实密钥原文
+      visionApiKey: '', // 绝不泄露视觉辅助模型密钥
     },
     aiConfigured: aiConfigured && policy.shareAiWithLearners,
+    visionConfigured: visionConfigured && policy.shareAiWithLearners,
     aiManagedByAdmin: true,
     myAiUsageToday: usedToday,
     myAiDailyLimit: policy.shareAiWithLearners ? dailyLimit : 0,
@@ -616,6 +639,77 @@ export function adminGetOverviewStats(): AdminOverviewStats {
     aiUsageTotal,
     aiConfigured: Boolean(settings.ai.apiKey?.trim()),
     teamPolicy: policy,
+  };
+}
+
+export function adminGetUserDetail(targetUserId: string): AdminLearnerDetail | null {
+  const user = getPublicUserById(targetUserId);
+  if (!user) return null;
+
+  const settings = getSettings();
+  const policy: TeamPolicySettings = settings.teamPolicy || {
+    allowSelfRegister: true,
+    shareAiWithLearners: true,
+    defaultDailyAiLimit: 30,
+  };
+  const overview = getTrainingOverview(user.id);
+  const mistakes = listMistakes(user.id).filter((m) => !m.mastered);
+  const todayPrefix = `${getTodayDatePrefix()}%`;
+  const decRow = db
+    .prepare('SELECT COUNT(*) as cnt FROM declarations WHERE user_id = ?')
+    .get(user.id) as { cnt: number };
+  const aiTodayRow = db
+    .prepare('SELECT COUNT(*) as cnt FROM ai_usage_logs WHERE user_id = ? AND created_at LIKE ?')
+    .get(user.id, todayPrefix) as { cnt: number };
+  const aiTotalRow = db
+    .prepare('SELECT COUNT(*) as cnt FROM ai_usage_logs WHERE user_id = ?')
+    .get(user.id) as { cnt: number };
+
+  return {
+    user,
+    rankTitle: overview.rankTitle,
+    rankLevel: overview.rankLevel,
+    passedCount: overview.passedCount,
+    totalLessons: overview.totalLessons,
+    averageScore: overview.averageScore,
+    totalSubmissions: overview.totalSubmissions,
+    unmasteredMistakes: overview.unmasteredMistakes,
+    declarationsCount: Number(decRow?.cnt || 0),
+    aiUsageToday: Number(aiTodayRow?.cnt || 0),
+    aiUsageTotal: Number(aiTotalRow?.cnt || 0),
+    effectiveAiDailyLimit: getEffectiveAiDailyLimit(user, policy),
+    lessons: overview.lessons.map((l) => ({
+      id: l.id,
+      order: l.order,
+      title: l.title,
+      status: l.progress.status,
+      bestScore: l.progress.bestScore,
+      stars: l.progress.stars,
+      attempts: l.progress.attempts,
+      lastPracticedAt: l.progress.lastPracticedAt,
+    })),
+    abilityDimensions: (overview.abilityRadar?.dimensions || []).map((d) => ({
+      key: d.key,
+      label: d.label,
+      score: d.score,
+      sampleCount: d.sampleCount,
+    })),
+    weakestLabel: overview.abilityRadar?.weakestLabel || '待积累样本',
+    recentSubmissions: (overview.recentSubmissions || []).map((s) => ({
+      id: s.id,
+      lessonTitle: s.lessonTitle,
+      score: s.score,
+      passed: s.passed,
+      submittedAt: s.submittedAt,
+    })),
+    unmasteredMistakeList: mistakes.slice(0, 12).map((m) => ({
+      id: m.id,
+      category: m.category,
+      title: m.title,
+      lessonTitle: m.lessonTitle,
+      wrongCount: m.wrongCount,
+      lastWrongAt: m.lastWrongAt,
+    })),
   };
 }
 

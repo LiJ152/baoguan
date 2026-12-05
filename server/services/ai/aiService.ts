@@ -249,11 +249,41 @@ export async function extractDocumentWithAi(
     };
   }
 
-  // 真实在线 AI 解析
-  if (parsed.kind === 'pdf' && parsed.isScannedPdf && ai.provider !== 'gemini') {
-    throw new Error(
-      '检测到该 PDF 为纯图片扫描件且无内嵌文字层。当前选择的 OpenAI 兼容文本接口无法直读 PDF 扫描件，建议将其转为 PNG/JPG 图片上传，或切换为 Google Gemini 多模态模型直读 PDF。'
+  // 真实在线 AI 解析：判断图片或纯扫描 PDF 是否需要视觉辅助模型
+  const needsVision = parsed.kind === 'image' || (parsed.kind === 'pdf' && Boolean(parsed.isScannedPdf));
+  let activeAi: AiSettings = ai;
+  if (needsVision) {
+    const hasDedicatedVision = Boolean(
+      ai.visionModel?.trim() && (ai.visionApiKey?.trim() || ai.apiKey?.trim())
     );
+    if (hasDedicatedVision) {
+      activeAi = {
+        ...ai,
+        provider: ai.visionProvider || ai.provider,
+        baseUrl: ai.visionBaseUrl?.trim() || ai.baseUrl,
+        apiKey: ai.visionApiKey?.trim() || ai.apiKey,
+        model: ai.visionModel!.trim(),
+      };
+    }
+
+    const activeModelLower = (activeAi.model || '').toLowerCase();
+    const isLikelyTextOnly =
+      activeAi.provider !== 'gemini' &&
+      (/deepseek-chat|deepseek-reasoner|deepseek-r1|deepseek-v3|qwen-plus|qwen-turbo|qwen-max(?!.*vl)/i.test(
+        activeModelLower
+      ) ||
+        (activeAi.baseUrl || '').toLowerCase().includes('api.deepseek.com'));
+
+    if (parsed.kind === 'pdf' && parsed.isScannedPdf && activeAi.provider !== 'gemini') {
+      throw new Error(
+        '这份 PDF 是纯图片扫描件（里面没有可复制文字）。当前接入的纯文本模型无法直读扫描件，你可以：① 改用左侧「粘贴文字」把单据内容粘进来直接识别；② 或由管理员在「系统与 AI 密钥配置」里补充一个支持看图的视觉辅助模型（如 Gemini / 通义千问 VL / 豆包视觉）。'
+      );
+    }
+    if (parsed.kind === 'image' && isLikelyTextOnly) {
+      throw new Error(
+        `当前主模型（${activeAi.model || 'DeepSeek'}）是纯文本大模型，不支持直接看图片。你可以：① 把发票/箱单里的英文文字复制到左侧「粘贴文字」里一键识别，或直接上传 Excel / 可选文字的 PDF；② 如需经常拍照片识单，由管理员在「系统与 AI 密钥配置」里选填一个视觉辅助模型（如通义千问 VL / 豆包视觉 / Gemini）即可自动看图。`
+      );
+    }
   }
 
   const systemPrompt = `你是一名拥有 15 年经验的中国资深报关员与单证审核专家。
@@ -320,17 +350,17 @@ export async function extractDocumentWithAi(
 }`;
 
   const userText =
-    parsed.kind === 'image' || (parsed.kind === 'pdf' && ai.provider === 'gemini')
+    parsed.kind === 'image' || (parsed.kind === 'pdf' && activeAi.provider === 'gemini')
       ? `单据文件名：${parsed.fileName}，标注单据类型：${docType}，业务方向：${direction === 'import' ? '进口' : '出口'}。请结合附件图像/PDF 内容提取全部报关要素。${parsed.extractedText ? `\n附带文本层参考：\n${parsed.extractedText.slice(0, 6000)}` : ''}`
       : `单据文件名：${parsed.fileName}，标注单据类型：${docType}，业务方向：${direction === 'import' ? '进口' : '出口'}。\n\n单据文本内容如下：\n${parsed.extractedText}`;
 
   const inlineFile =
     parsed.base64Data &&
-    (parsed.kind === 'image' || (parsed.kind === 'pdf' && ai.provider === 'gemini'))
+    (parsed.kind === 'image' || (parsed.kind === 'pdf' && activeAi.provider === 'gemini'))
       ? { mimeType: parsed.mimeType, base64Data: parsed.base64Data }
       : undefined;
 
-  const rawText = await callConfiguredLlm(ai, { systemPrompt, userText, inlineFile });
+  const rawText = await callConfiguredLlm(activeAi, { systemPrompt, userText, inlineFile });
   const parsedJson = extractJsonBlock<{
     summary?: string;
     header?: Partial<Declaration>;

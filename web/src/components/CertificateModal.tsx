@@ -5,17 +5,30 @@ import { TrainingOverview } from '@shared/types/training.js';
 interface CertificateModalProps {
   open: boolean;
   overview: TrainingOverview;
+  defaultStudentName?: string;
   onClose: () => void;
 }
 
-export const CertificateModal: React.FC<CertificateModalProps> = ({ open, overview, onClose }) => {
+export const CertificateModal: React.FC<CertificateModalProps> = ({
+  open,
+  overview,
+  defaultStudentName,
+  onClose,
+}) => {
   const [studentName, setStudentName] = useState(() => {
+    if (defaultStudentName?.trim()) return defaultStudentName.trim();
     try {
       return window.localStorage.getItem('baoguan_student_name') || '实训学员';
     } catch {
       return '实训学员';
     }
   });
+
+  useEffect(() => {
+    if (defaultStudentName?.trim()) {
+      setStudentName(defaultStudentName.trim());
+    }
+  }, [defaultStudentName]);
 
   useEffect(() => {
     if (!open) return;
@@ -59,7 +72,7 @@ export const CertificateModal: React.FC<CertificateModalProps> = ({ open, overvi
             <button
               type="button"
               onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0f294a] hover:bg-blue-900 text-white text-xs font-bold"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0f294a] hover:bg-blue-900 text-white! text-xs font-bold"
             >
               <Printer className="w-3.5 h-3.5" /> 打印 / 存 PDF
             </button>

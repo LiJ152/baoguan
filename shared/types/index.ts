@@ -208,7 +208,10 @@ export interface AiSettings {
   baseUrl: string;
   apiKey: string;
   model: string;
-  visionModel?: string;
+  visionProvider?: AiProviderType; // 可选：图片/扫描件视觉辅助接口协议
+  visionBaseUrl?: string; // 可选：视觉模型 Base URL
+  visionApiKey?: string; // 可选：视觉模型 API Key（留空则复用主 Key）
+  visionModel?: string; // 可选：视觉模型名称（如 gemini-2.5-flash / qwen-vl-max）
   enableDemoFallback: boolean;
 }
 
@@ -236,6 +239,7 @@ export interface AppSettings {
   teamPolicy?: TeamPolicySettings;
   // 运行时只读元信息（前端用于展示，不泄露真实 API Key）
   aiConfigured?: boolean;
+  visionConfigured?: boolean;
   aiManagedByAdmin?: boolean;
   myAiUsageToday?: number;
   myAiDailyLimit?: number;
@@ -304,6 +308,53 @@ export interface AdminOverviewStats {
   aiUsageTotal: number;
   aiConfigured: boolean;
   teamPolicy: TeamPolicySettings;
+}
+
+export interface AdminLearnerDetail {
+  user: PublicUser;
+  rankTitle: string;
+  rankLevel: number;
+  passedCount: number;
+  totalLessons: number;
+  averageScore: number;
+  totalSubmissions: number;
+  unmasteredMistakes: number;
+  declarationsCount: number;
+  aiUsageToday: number;
+  aiUsageTotal: number;
+  effectiveAiDailyLimit: number;
+  lessons: Array<{
+    id: string;
+    order: number;
+    title: string;
+    status: 'not_started' | 'in_progress' | 'passed';
+    bestScore: number;
+    stars: number;
+    attempts: number;
+    lastPracticedAt?: string;
+  }>;
+  abilityDimensions: Array<{
+    key: string;
+    label: string;
+    score: number;
+    sampleCount: number;
+  }>;
+  weakestLabel: string;
+  recentSubmissions: Array<{
+    id: string;
+    lessonTitle: string;
+    score: number;
+    passed: boolean;
+    submittedAt: string;
+  }>;
+  unmasteredMistakeList: Array<{
+    id: string;
+    category: string;
+    title: string;
+    lessonTitle: string;
+    wrongCount: number;
+    lastWrongAt: string;
+  }>;
 }
 
 // ==========================================

@@ -17,10 +17,14 @@ import {
 import { PublicUser, UserSessionInfo } from '@shared/types/index.js';
 import { TrainingOverview } from '@shared/types/training.js';
 import { api } from '../api';
+import { AbilityRadarCard } from '../components/AbilityRadarCard';
+import { CertificateModal } from '../components/CertificateModal';
 
 interface ProfilePageProps {
   user: PublicUser;
   onUserUpdated: (user: PublicUser) => void;
+  onStartRandomDrill: (focusCategory?: string) => void;
+  onStartHsQuiz: () => void;
   onLogout: () => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
@@ -28,6 +32,8 @@ interface ProfilePageProps {
 export const ProfilePage: React.FC<ProfilePageProps> = ({
   user,
   onUserUpdated,
+  onStartRandomDrill,
+  onStartHsQuiz,
   onLogout,
   onNotify,
 }) => {
@@ -46,6 +52,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   const [aiDailyLimit, setAiDailyLimit] = useState(-1);
   const [aiConfigured, setAiConfigured] = useState(false);
   const [overview, setOverview] = useState<TrainingOverview | null>(null);
+  const [showCertModal, setShowCertModal] = useState(false);
   const [loading, setLoading] = useState(true);
   const [importing, setImporting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -251,6 +258,23 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
         </div>
       </div>
 
+      {/* 5 维能力画像 + 近期实操交卷 + 电子结业证书入口（首页保持极简，完整档案归位个人中心） */}
+      {overview?.abilityRadar && (
+        <AbilityRadarCard
+          radar={overview.abilityRadar}
+          recentSubmissions={overview.recentSubmissions || []}
+          allPassed={overview.passedCount >= overview.totalLessons}
+          onStartWeakestDrill={(actionType, focusCategory) => {
+            if (actionType === 'hs_quiz') {
+              onStartHsQuiz();
+            } else {
+              onStartRandomDrill(focusCategory);
+            }
+          }}
+          onOpenCertificate={() => setShowCertModal(true)}
+        />
+      )}
+
       {/* 左右双栏：资料+改密 | 会话+存档 */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="space-y-6">
@@ -446,6 +470,15 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
           </div>
         </div>
       </div>
+
+      {overview && (
+        <CertificateModal
+          open={showCertModal}
+          overview={overview}
+          defaultStudentName={user.displayName}
+          onClose={() => setShowCertModal(false)}
+        />
+      )}
     </div>
   );
 };
