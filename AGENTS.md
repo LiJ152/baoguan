@@ -23,7 +23,7 @@
 
 - **克制、极简、一眼看懂**：不要堆砌华而不实的装饰或低频卡片把首页塞满，保持「核心主线直出 + 选修工具收进次级区」的清爽结构。
 - **清晰度与高对比**：
-  - 全站已本地打包离线 Google Fonts（`Plus Jakarta Sans` + `Noto Sans SC` + `JetBrains Mono`），零外网字体依赖；
+  - 英数与编码使用本地轻量离线字体（`Plus Jakarta Sans` + `JetBrains Mono`），中文优先使用高清系统无衬线字体栈（微软雅黑 UI / 苹方），**不要把多套完整中文字重离线包打进前端**（会导致包体膨胀超 20 MB）；
   - 严禁出现 `10px/11px` 蚂蚁字、发虚浅灰文字（`slate-400/500`）或白茫茫无主次页面；
   - 深蓝/深色选中按钮上的纯白文字必须高对比可读。
 - **新手实操导向**：优先保证零基础用户进门就知道先点哪、怎么对照单据填、错在哪以及现场后果是什么。
@@ -35,11 +35,12 @@
 1. **Tailwind CSS v4 `!important` 语法**：
    - Tailwind v4 不识别 v3 的前置 `!text-white`，必须使用后置 `text-white!`（否则深色选中按钮文字会失效发暗）。
 2. **数据库与 Node 版本**：
-   - 强依赖 **Node.js 24+** 原生 `node:sqlite`（无需 `better-sqlite3`），数据持久在本地 `data/customs.db`；
-   - 任何表结构变更必须做幂等平滑迁移（`PRAGMA table_info` 检测 + 事务迁移），确保老用户数据零丢失。
+   - 强依赖 **Node.js 24+** 原生 `node:sqlite`（无需 `better-sqlite3`），数据持久在本地 `data/customs.db`，并已开启 `PRAGMA journal_mode = WAL` 与 `busy_timeout = 5000` 防多并发锁库；
+   - 任何表结构变更与内置 HS 种子扩充必须做幂等平滑迁移（`PRAGMA table_info` 检测 + 事务迁移 / 按编码补漏不覆盖），确保老用户数据零丢失。
 3. **多用户数据隔离与密钥安全红线**：
-   - 个人业务表（`declarations`、`training_progress`、`training_submissions`、`mistake_book`、`hs_quiz_attempts`）全部按 `user_id` 严格隔离，增删改查必带 `user_id` 防横向越权；
-   - `GET /api/settings` 必须按角色脱敏：普通学员**绝不能**收到管理员配置的真实 AI `apiKey` 明文，且所有 AI 接口需过共享权限与每日配额检查；
+   - 个人业务表（`declarations`、`declaration_templates` 个人模板、`training_progress`、`training_submissions`、`mistake_book`、`hs_quiz_attempts`、`upload_owners`）全部按 `user_id` 严格隔离，增删改查必带 `user_id` 防横向越权；
+   - 单据附件 `/uploads/:filename` 必须过登录与归属/管理员鉴权，绝不直接暴露公开静态目录，删单同步清理孤立附件；登录与自助注册保留防暴力撞库/防刷限流；
+   - `GET /api/settings` 必须按角色脱敏：普通学员**绝不能**收到管理员配置的真实 AI `apiKey` / `visionApiKey` 明文，且所有 AI 接口需过共享权限与每日配额检查；
    - 密码统一使用 Node 原生 `crypto.scryptSync` + 随机盐 + `timingSafeEqual`，会话令牌仅在库中存 SHA-256 哈希，前端走 `HttpOnly; SameSite=Lax` Cookie。
 4. **Windows 开发环境习惯**：
    - 本机为 Windows PowerShell 5.1，**禁止使用 `&&` 或 `||` 串联命令**，统一使用 `; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }`；

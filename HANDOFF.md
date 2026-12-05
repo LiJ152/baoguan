@@ -67,9 +67,9 @@
   - 草单预览打印、单一窗口 3 工作表 Excel 导出、台账本地北京时间显示。
 - **知识库与专项快训**：通关 7 步全景课、52 条外贸英文词典、26 栏位口诀、16 题 HS 归类快训营、10 大口岸突发应急演练（含可复制客户话术）、个人错题本。
 
-### C. 自动化测试基线
-- `npm test`：**6 个测试套件，27/27 全部通过**（`core`、`training`、`docFieldMatcher`、`benchmarkFeatures`、`missingPieces`、`authAndUsers`）。
-- `npx tsc --noEmit`：0 报错；`npm run build`：通过。
+### C. 自动化测试与构建基线
+- `npm test`：**7 个测试套件，33/33 全部通过**（`core`、`training`、`docFieldMatcher`、`benchmarkFeatures`、`missingPieces`、`authAndUsers`、`businessEfficiency`）。
+- `npx tsc --noEmit`：0 报错；`npm run build`：通过（按需拆包后整包仅 **1.14 MB**，首屏 JS **264 KB**）。
 
 ---
 
