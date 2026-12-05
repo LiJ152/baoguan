@@ -23,6 +23,44 @@ import {
 } from '@shared/types/index.js';
 import { AiHsSuggestion, api } from '../api';
 
+const HS_INDUSTRIES = [
+  { id: 'all', label: '全部行业' },
+  { id: 'machinery', label: '机电设备' },
+  { id: 'electronics', label: '电子芯片' },
+  { id: 'new_energy', label: '新能源电池' },
+  { id: 'auto', label: '汽车配件' },
+  { id: 'hardware', label: '五金工具' },
+  { id: 'plastics', label: '塑料化工' },
+  { id: 'textile', label: '纺织鞋服' },
+  { id: 'home', label: '家居小家电' },
+  { id: 'food_beauty', label: '食品美妆' },
+  { id: 'medical', label: '医疗仪器' },
+] as const;
+
+type HsIndustryId = (typeof HS_INDUSTRIES)[number]['id'];
+
+function classifyHsIndustry(entry: HsLibraryEntry): Exclude<HsIndustryId, 'all'> {
+  const c = (entry.hsCode || '').replace(/\D/g, '');
+  const ch2 = c.slice(0, 2);
+  const ch4 = c.slice(0, 4);
+  const txt = `${entry.name} ${entry.keywords}`;
+
+  if (ch4 === '8507' || ch4 === '8541' && /光伏|太阳能/.test(txt) || ch4 === '8502' || ch4 === '8537' || /逆变器|光伏|储能|充电桩|风力/.test(txt)) {
+    return 'new_energy';
+  }
+  if (ch2 === '87' || ch4 === '4011' || ch4 === '7007' || ch4 === '8512') return 'auto';
+  if (ch2 === '90') return 'medical';
+  if (['09', '15', '18', '19', '20', '21', '22', '33'].includes(ch2)) return 'food_beauty';
+  if (['42', '52', '54', '61', '62', '63', '64'].includes(ch2)) return 'textile';
+  if (['28', '29', '35', '38', '39', '40'].includes(ch2)) return 'plastics';
+  if (['69', '94', '95'].includes(ch2) || ['8508', '8516', '7323'].includes(ch4)) return 'home';
+  if (['72', '73', '76', '82', '83'].includes(ch2) || ch4 === '8467') return 'hardware';
+  if (['8471', '8517', '8518', '8525', '8528', '8534', '8536', '8541', '8542', '8544'].includes(ch4) || /适配器|充电头/.test(txt)) {
+    return 'electronics';
+  }
+  return 'machinery';
+}
+
 interface HsAssistantProps {
   isAdmin?: boolean;
   onHsCountChange: (count: number) => void;
@@ -35,6 +73,8 @@ export const HsAssistant: React.FC<HsAssistantProps> = ({
   onNotify,
 }) => {
   const [query, setQuery] = useState('');
+  const [industry, setIndustry] = useState<HsIndustryId>('all');
+  const [showAllRows, setShowAllRows] = useState(false);
   const [direction, setDirection] = useState<DeclarationDirection>('import');
   const [localList, setLocalList] = useState<HsLibraryEntry[]>([]);
   const [aiResults, setAiResults] = useState<AiHsSuggestion[]>([]);
@@ -214,13 +254,27 @@ export const HsAssistant: React.FC<HsAssistantProps> = ({
     }
   };
 
+  const industryCounts = localList.reduce<Record<string, number>>((acc, item) => {
+    const ind = classifyHsIndustry(item);
+    acc[ind] = (acc[ind] || 0) + 1;
+    return acc;
+  }, {});
+
+  const filteredLocalList =
+    industry === 'all'
+      ? localList
+      : localList.filter((item) => classifyHsIndustry(item) === industry);
+
+  const shouldCollapse = industry === 'all' && !query.trim() && !showAllRows && filteredLocalList.length > 24;
+  const visibleList = shouldCollapse ? filteredLocalList.slice(0, 24) : filteredLocalList;
+
   return (
     <div className="max-w-7xl mx-auto px-5 py-6 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-xl font-bold text-slate-900">HS 智能归类 & 常用商品记忆库</h1>
           <p className="text-sm text-slate-600 mt-0.5">
-            优先毫秒级命中公司/个人常用归类记录；支持 Excel 批量灌入公司常报税号，遇新品类一键 AI 推理
+            已收录 <strong>{localList.length}</strong> 条主流行业高频参考编码（支持 Excel 批量灌入公司税号；实报前请以单一窗口最新年度税则核准）
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -346,9 +400,42 @@ export const HsAssistant: React.FC<HsAssistantProps> = ({
         )}
       </div>
 
+      {/* 10 大主流行业快捷筛选胶囊 */}
+      <div className="flex flex-wrap items-center gap-2">
+        {HS_INDUSTRIES.map((ind) => {
+          const cnt = ind.id === 'all' ? localList.length : industryCounts[ind.id] || 0;
+          if (ind.id !== 'all' && cnt === 0) return null;
+          const active = industry === ind.id;
+          return (
+            <button
+              key={ind.id}
+              type="button"
+              onClick={() => {
+                setIndustry(ind.id);
+                setShowAllRows(false);
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
+                active
+                  ? 'bg-[#0f294a] text-white! border-[#0f294a] shadow-xs'
+                  : 'bg-white text-slate-700 border-slate-200 hover:border-blue-300 hover:bg-blue-50/50'
+              }`}
+            >
+              <span>{ind.label}</span>
+              <span
+                className={`font-mono text-xs ${
+                  active ? 'text-blue-100' : 'text-slate-600'
+                }`}
+              >
+                {cnt}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
       {/* 本地常用归类记忆库列表 */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {localList.map((entry) => (
+        {visibleList.map((entry) => (
           <div
             key={entry.id}
             className="bg-white rounded-xl border border-slate-200 p-4 hover:border-blue-300 transition-colors flex flex-col justify-between gap-3"
@@ -431,6 +518,18 @@ export const HsAssistant: React.FC<HsAssistantProps> = ({
           </div>
         ))}
       </div>
+
+      {shouldCollapse && (
+        <div className="text-center pt-1">
+          <button
+            type="button"
+            onClick={() => setShowAllRows(true)}
+            className="px-5 py-2.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-sm font-semibold text-slate-800 shadow-xs"
+          >
+            展开查看全部 {filteredLocalList.length} 条编码（还有 {filteredLocalList.length - visibleList.length} 条）
+          </button>
+        </div>
+      )}
 
       {/* 手动新增归类词条弹窗 */}
       {showAdd && (

@@ -4,6 +4,7 @@ import {
   DEFAULT_CURRENCY_RATES,
   HsLibraryEntry,
 } from '../../shared/types/index.js';
+import { buildMainlineHsCatalog } from './hsSeedCatalog.js';
 
 const nowIso = () => new Date().toISOString();
 
@@ -505,6 +506,7 @@ export const INITIAL_HS_LIBRARY: HsLibraryEntry[] = [
     usageCount: 24,
     updatedAt: nowIso(),
   },
+  ...buildMainlineHsCatalog(nowIso()),
 ];
 
 export const INITIAL_DECLARATIONS: Declaration[] = [

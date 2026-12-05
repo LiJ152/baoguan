@@ -19,7 +19,7 @@ import {
   parseHsImportFile,
 } from '../server/services/hs/hsExcelService.js';
 import { createUser } from '../server/db/userStore.js';
-import { INITIAL_DECLARATIONS } from '../server/db/seedData.js';
+import { INITIAL_DECLARATIONS, INITIAL_HS_LIBRARY } from '../server/db/seedData.js';
 
 describe('HS 编码批量导入导出 & 常用客户模板复单专项单测', () => {
   const suffix = Date.now().toString(36).slice(-5);
@@ -51,11 +51,12 @@ describe('HS 编码批量导入导出 & 常用客户模板复单专项单测', (
     db.prepare('DELETE FROM hs_library WHERE hs_code = ?').run(testHsCodeNew);
     if (origDupRow) {
       db.prepare(
-        'UPDATE hs_library SET name = ?, mfn_duty_rate = ?, vat_rate = ?, risk_tips = ? WHERE id = ?'
+        'UPDATE hs_library SET name = ?, mfn_duty_rate = ?, vat_rate = ?, declaration_elements = ?, risk_tips = ? WHERE id = ?'
       ).run(
         String(origDupRow.name),
         Number(origDupRow.mfn_duty_rate),
         Number(origDupRow.vat_rate),
+        String(origDupRow.declaration_elements || '[]'),
         String(origDupRow.risk_tips || ''),
         String(origDupRow.id)
       );
@@ -210,5 +211,19 @@ describe('HS 编码批量导入导出 & 常用客户模板复单专项单测', (
     // 管理员可以删除团队模板；清理建出的草稿
     expect(deleteDeclarationTemplate(teamTpl.id, admin.id, true)).toBe(true);
     expect(deleteDeclaration(created!.declaration.id, learnerB.id)).toBe(true);
+  });
+
+  it('内置主流行业高频 HS 归类库不少于 100 条，编码无重复且要素完整', () => {
+    expect(INITIAL_HS_LIBRARY.length).toBeGreaterThanOrEqual(100);
+    const seen = new Set<string>();
+    for (const entry of INITIAL_HS_LIBRARY) {
+      expect(/^\d{10}$/.test(entry.hsCode)).toBe(true);
+      expect(entry.name.trim().length).toBeGreaterThan(0);
+      expect(entry.legalUnit1.trim().length).toBeGreaterThan(0);
+      expect(entry.declarationElements.length).toBeGreaterThanOrEqual(3);
+      seen.add(entry.hsCode);
+    }
+    expect(seen.size).toBe(INITIAL_HS_LIBRARY.length);
+    expect(searchHsLibrary('').length).toBeGreaterThanOrEqual(INITIAL_HS_LIBRARY.length);
   });
 });

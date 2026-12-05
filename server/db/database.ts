@@ -275,10 +275,22 @@ function initSchema() {
     saveSettings(INITIAL_SETTINGS);
   }
 
-  const hsCountRow = db.prepare('SELECT COUNT(*) as cnt FROM hs_library').get() as { cnt: number };
-  if (hsCountRow.cnt === 0) {
-    for (const entry of INITIAL_HS_LIBRARY) {
-      upsertHsEntry(entry);
+  // 幂等补种主流行业常用 HS 编码库：仅补齐库中尚不存在的编码，绝不覆盖用户已有修改或使用次数
+  const existingHsRows = db.prepare('SELECT hs_code FROM hs_library').all() as Array<{
+    hs_code: string;
+  }>;
+  const existingHsSet = new Set(existingHsRows.map((r) => String(r.hs_code)));
+  const missingHs = INITIAL_HS_LIBRARY.filter((e) => !existingHsSet.has(e.hsCode));
+  if (missingHs.length > 0) {
+    db.exec('BEGIN TRANSACTION');
+    try {
+      for (const entry of missingHs) {
+        upsertHsEntry(entry);
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
     }
   }
 
