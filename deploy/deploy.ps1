@@ -205,10 +205,20 @@ if [ "`$HEALTH_OK" != "true" ]; then
 fi
 echo "HEALTH_OK=true"
 
-# 配置独立 Nginx 站点（若已有 443 HTTPS 配置则保留不覆盖）
+# 准备独立的 Let's Encrypt webroot 目录（供签发与自动续期使用）
+mkdir -p /var/www/baoguan-acme/.well-known/acme-challenge
+chown -R www-data:www-data /var/www/baoguan-acme
+chmod -R 755 /var/www/baoguan-acme
+
+# 配置独立 Nginx 站点（若已有证书则直接应用 HTTPS 模板，否则先应用 HTTP 模板供签发）
 NGINX_AVAIL="/etc/nginx/sites-available/baoguan-academy"
 NGINX_ENABLED="/etc/nginx/sites-enabled/baoguan-academy"
-if [ ! -f "`$NGINX_AVAIL" ] || ! grep -q 'listen 443' "`$NGINX_AVAIL"; then
+CERT_FULLCHAIN="/etc/letsencrypt/live/`$DOMAIN/fullchain.pem"
+if [ -f "`$CERT_FULLCHAIN" ]; then
+  sed -e "s|__DOMAIN__|`$DOMAIN|g" \
+      -e "s|__PORT__|`$PORT|g" \
+      "`$REMOTE_DIR/deploy/nginx-ssl.conf" > "`$NGINX_AVAIL"
+else
   sed -e "s|__DOMAIN__|`$DOMAIN|g" \
       -e "s|__PORT__|`$PORT|g" \
       "`$REMOTE_DIR/deploy/nginx.conf" > "`$NGINX_AVAIL"
@@ -218,7 +228,7 @@ nginx -t
 systemctl reload nginx
 echo "NGINX_RELOADED=true"
 
-# 检查域名 DNS A 记录是否已解析至本服务器，满足则自动签发 HTTPS
+# 检查域名 DNS A 记录是否已解析至本服务器，满足则自动通过 webroot 签发 HTTPS
 DNS_MATCHED="false"
 if getent ahostsv4 "`$DOMAIN" 2>/dev/null | awk '{print `$1}' | grep -Fxq "`$EXPECTED_IP"; then
   DNS_MATCHED="true"
@@ -226,10 +236,15 @@ fi
 echo "DNS_MATCHED=`$DNS_MATCHED"
 
 HTTPS_ENABLED="false"
-if [ -f "/etc/letsencrypt/live/`$DOMAIN/fullchain.pem" ]; then
+if [ -f "`$CERT_FULLCHAIN" ]; then
   HTTPS_ENABLED="true"
 elif [ "`$SKIP_HTTPS" != "1" ] && [ "`$DNS_MATCHED" = "true" ] && command -v certbot >/dev/null 2>&1; then
-  if certbot --nginx -d "`$DOMAIN" --non-interactive --agree-tos --register-unsafely-without-email --redirect; then
+  if certbot certonly --webroot -w /var/www/baoguan-acme -d "`$DOMAIN" --non-interactive --agree-tos --register-unsafely-without-email --deploy-hook "systemctl reload nginx"; then
+    sed -e "s|__DOMAIN__|`$DOMAIN|g" \
+        -e "s|__PORT__|`$PORT|g" \
+        "`$REMOTE_DIR/deploy/nginx-ssl.conf" > "`$NGINX_AVAIL"
+    nginx -t
+    systemctl reload nginx
     HTTPS_ENABLED="true"
   else
     echo "CERTBOT_FAILED=true"
