@@ -53,3 +53,6 @@
    - 端到端测试创建的临时测试单据或测试账号，验收完毕后必须清理干净，不污染用户本机数据。
 6. **公开仓库安全红线**：
    - 本 GitHub 仓库为公开仓库，**严禁将真实服务器公网 IP、管理员密码、SSH 私钥、`.env.deploy`、AI API Key 或 `data/` 数据库提交入库**，也不要在汇报文档中打印上述敏感信息。
+7. **阿里云同机部署与 PowerShell 5.1 SSH 防踩坑**：
+   - PowerShell 5.1 传多行远端 bash 脚本必须先剥离 `\r` 并转为 UTF-8 无 BOM 的 Base64，再通过 `base64 -d | bash` 执行（避免 UTF-8 BOM 导致 Linux 报 `set: command not found`）；`Start-Process` 在 PS 5.1 不支持 `-Environment`，临时环境变量改用 `$env:KEY='val'`；含中文的 `.ps1` 脚本须保存为 UTF-8 with BOM + CRLF；
+   - 阿里云大陆轻量应用服务器对未完成阿里云 ICP 备案的域名按 `Host` 头全端口拦截（`Server: Beaver` 返回 403）；内部使用走服务器地址 `:8788`（Nginx 反代 `127.0.0.1:8787`，`ufw` 与阿里云轻量防火墙均已放行 `8788/tcp`），日常发版执行 `powershell -ExecutionPolicy Bypass -File .\deploy\deploy.ps1 -SkipHttps`（自动保留线上 `data/` 与 `.env`）。
