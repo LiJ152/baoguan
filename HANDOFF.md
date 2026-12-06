@@ -6,19 +6,18 @@
 
 ## 0. 当前断点快照（最新进度 · 2026-12-06）
 
-- **刚刚全部完成（已成功部署到阿里云生产服务器）**：
-  1. **「通关学院」已独立上线部署至阿里云服务器（与同机算力撮合平台完全隔离，零影响）**：
-     - 分配二级域名：`baoguan.autoeleclink.com`；
-     - 后端已新增纯 JS 生产编译（`tsconfig.server.json` → `dist/server/index.js`），由线上原生 **Node v24.19.0** 直接运行，无开发依赖；
-     - 已建立独立部署套件（`deploy/deploy.ps1`、`deploy/baoguan-academy.service`、`deploy/nginx.conf`、`deploy/.env.deploy.example`、`deploy/README.md`），后续更新只需在本地跑一行 `deploy\deploy.ps1`（自动保留线上数据库与附件）；
-     - 线上独立目录 `/opt/baoguan-academy`、独立低权限 `www-data` 沙箱守护进程 `baoguan-academy.service`（仅允许读写 `data/`）、独立本机端口 `127.0.0.1:8787`、独立 Nginx 站点与每日自动冷备脚本（保留 14 天）；
-     - 远端验收全部通过：原撮合平台 `suanli-platform.service`（3080 端口）维持 HTTP 200 零影响；通关学院经 Nginx 转发健康检查、首页、JS/CSS 静态资源、SPA 路由均返回 200，未登录访问 `/uploads/` 返回 401，全新线上库已灌入 **104 条** 10 大主流行业高频 HS 编码（`users` 为 0，等管理员首登设强密码）。
+- **刚刚全部完成（阿里云内部版已正式公网打通并通过浏览器实机验收）**：
+  1. **「通关学院」已正式部署在阿里云轻量应用服务器并打通公网内部入口**：
+     - 访问方式：使用该阿里云服务器公网地址 + **`:8788`** 端口（与同机算力撮合平台共用同机但完全隔离，撮合平台 `3080` 端口实测 HTTP 200 零影响）；
+     - 为什么采用 `:8788` 独立端口而非 `baoguan.autoeleclink.com`：已完成 `baoguan.autoeleclink.com` DNS A 记录解析，但实测 `autoeleclink.com` 未在阿里云大陆机房完成 ICP 备案，阿里云网关（`Server: Beaver`）按 Host 头对全端口拦截未备案域名，而内部使用直接走服务器地址 `:8788` 即可畅通无阻（同时保留了 `80` 端口和 `deploy/nginx-ssl.conf`，以后如完成备案可 1 分钟切正式 HTTPS 域名）；
+     - 安全与架构隔离：后端由线上原生 **Node v24.19.0** 运行编译后的纯 JS（`dist/server/index.js`），独立目录 `/opt/baoguan-academy`、独立低权限 `www-data` 沙箱守护进程 `baoguan-academy.service`（仅允许读写 `data/`）、后端仅监听 `127.0.0.1:8787`，对外由独立 Nginx 监听 `8788` 端口反代并透传全部安全头与 `/uploads/` 鉴权，已放行本机 `ufw` 与阿里云轻量防火墙 `8788/tcp`，并开启每日自动冷备（保留 14 天）；
+     - 公网浏览器实机验收全部通过：首页 `1440×900` 排版清晰无溢出、全部 JS/CSS/字体/API 均 200、0 控制台报错、未登录访问 `/uploads/test-secret.pdf` 返回 `401 UNAUTHORIZED`、线上全新库已自动预置 **104 条** 10 大主流行业高频 HS 编码（`hasAdmin: false`）。
   2. **此前已完成的功能基线**：104 条主流行业 HS 库 + 批量导入导出 + 常用客户模板 30 秒复单 + 团队多用户权限隔离 + 全盘瘦身（整包 1.14 MB，首屏 JS 264 KB）+ 7 套件 **33/33** 自动化测试全绿。
 - **目前正好停在这一步（下一步直接从这里接续）**：
-  - **DNS 已完成，但卡在域名 ICP 备案**：已通过阿里云控制台成功为 `baoguan.autoeleclink.com` 添加并启用了 `A` 记录（公网解析已生效），但公网实测 `autoeleclink.com` 尚未在阿里云完成 ICP 备案，阿里云大陆机房网关（`Server: Beaver`）直接拦截了 80/443 端口（返回 403 `Non-compliance ICP Filing`），因此暂无法通过 80/443 签发 HTTPS 或用该域名公网直访；
-  - **等待用户拍板二选一**：
-    1. **正式路线**：在阿里云给 `autoeleclink.com` 补办 ICP 备案（或改用另一个已在阿里云完成备案的域名），备案通过后重跑 `.\deploy\deploy.ps1` 即可 1 分钟自动签发 HTTPS 并用公网域名验收；
-    2. **临时先用路线**：若需立刻给团队试用，在阿里云安全组开放独立端口按 IP+端口访问（与同机撮合平台方式一致），或迁移到免大陆备案的香港/海外服务器。
+  - **线上已经可以直接投入内部使用**，后续只需：
+    1. 用户首次打开服务器 `:8788` 入口创建线上强密码管理员主账号，并在管理员「系统与 AI 密钥配置」里填入 DeepSeek Key；
+    2. 如仅限公司内部使用，建议在「团队管理」中关闭「开放访客自助注册」，改为管理员手动给内部同事开通账号；
+    3. 后续本地改代码后，只需在根目录运行 `powershell -ExecutionPolicy Bypass -File .\deploy\deploy.ps1 -SkipHttps` 即可一键无损发版（自动保留线上数据库和附件）。
 
 ---
 
@@ -74,10 +73,10 @@
 
 ---
 
-## 3. 阿里云共存部署架构（已上线，待补 DNS A 记录后自动签 HTTPS）
+## 3. 阿里云共存部署架构（已正式上线并公网验收通过）
 
-- **部署方式**：与算力撮合平台同机完全隔离共存，独立目录 `/opt/baoguan-academy`、独立低权限 `www-data` 守护进程 `baoguan-academy.service`（内核级 `ProtectSystem=strict` + `ReadWritePaths=/opt/baoguan-academy/data`）、独立本机端口 `127.0.0.1:8787`、独立 Nginx 站点 `/etc/nginx/sites-available/baoguan-academy`、每日自动冷备 `/etc/cron.daily/baoguan-academy-backup`（保留 14 天）。
-- **一键发版命令**：在项目根目录执行 `powershell -ExecutionPolicy Bypass -File .\deploy\deploy.ps1`（依赖本地被 `.gitignore` 屏蔽的 `.env.deploy`，自动保留线上数据库与附件，并在 DNS 解析就绪后自动通过 `certbot` 签发 HTTPS 并开启 `COOKIE_SECURE=true`）。
+- **部署方式**：与算力撮合平台同机完全隔离共存，独立目录 `/opt/baoguan-academy`、独立低权限 `www-data` 守护进程 `baoguan-academy.service`（内核级 `ProtectSystem=strict` + `ReadWritePaths=/opt/baoguan-academy/data`）、后端监听 `127.0.0.1:8787`、独立 Nginx 对外监听 `8788` 端口（同时预留 `80` 端口及 `nginx-ssl.conf` 供后续域名备案后一键升 HTTPS）、本机 `ufw` 与阿里云轻量防火墙均已放行 `8788/tcp`、每日自动冷备 `/etc/cron.daily/baoguan-academy-backup`（保留 14 天）。
+- **一键发版命令**：在项目根目录执行 `powershell -ExecutionPolicy Bypass -File .\deploy\deploy.ps1 -SkipHttps`（依赖本地被 `.gitignore` 屏蔽的 `.env.deploy`，自动保留线上数据库与附件；后续域名完成备案后去掉 `-SkipHttps` 即可自动签发 HTTPS 并开启 `COOKIE_SECURE=true`）。
 - **安全红线**：公开仓库严禁包含真实公网 IP、管理员密码、SSH 私钥、`.env.deploy`、AI API Key 或本地 `data/` 数据库。
 
 ---
@@ -99,6 +98,6 @@ npm run dev
 
 ## 5. 待办与下一步
 
-- [ ] **补配 DNS A 记录并签发 HTTPS**：用户在域名解析后台给 `baoguan.autoeleclink.com` 添加指向阿里云服务器的 `A` 记录后，重跑 `.\deploy\deploy.ps1` 自动签发 HTTPS 并开启 `COOKIE_SECURE=true`，再用浏览器完成公网首屏验收。
-- [ ] **线上首次初始化**：用户首次打开 `https://baoguan.autoeleclink.com` 创建线上强密码管理员账号并配置 DeepSeek Key。
+- [ ] **线上首次初始化**：用户首次打开服务器 `:8788` 入口创建线上强密码管理员账号、配置 DeepSeek Key，并可按需在「团队管理」中关闭访客自助注册改为纯内部开号。
 - [ ] **真实单据深度磨合**：后续拿到真实业务发票/箱单/提单后，持续录入公司常用 HS 编码库并按实测微调提取与审单体验。
+- [ ] **可选：域名备案后升 HTTPS**：若未来给 `autoeleclink.com` 办妥阿里云 ICP 备案，直接运行 `.\deploy\deploy.ps1` 即可自动签发 HTTPS 证书切换至 `https://baoguan.autoeleclink.com`。

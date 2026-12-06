@@ -226,6 +226,9 @@ fi
 ln -sf "`$NGINX_AVAIL" "`$NGINX_ENABLED"
 nginx -t
 systemctl reload nginx
+if command -v ufw >/dev/null 2>&1 && ufw status | grep -q 'Status: active'; then
+  ufw allow 8788/tcp comment 'baoguan-academy' >/dev/null 2>&1 || true
+fi
 echo "NGINX_RELOADED=true"
 
 # 检查域名 DNS A 记录是否已解析至本服务器，满足则自动通过 webroot 签发 HTTPS
