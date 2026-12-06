@@ -61,7 +61,10 @@ import {
 
 const app = express();
 const PORT = Number(process.env.PORT || 8787);
+const HOST = process.env.HOST || '127.0.0.1';
 
+// 反向代理场景（Nginx）信任一跳代理头，确保限流准确识别真实访客 IP
+app.set('trust proxy', 1);
 app.use(cors({ origin: true, credentials: true }));
 app.use(express.json({ limit: '15mb' }));
 app.use(attachAuthContext);
@@ -576,8 +579,8 @@ if (fs.existsSync(distWebDir)) {
 }
 
 if (process.env.NODE_ENV !== 'test') {
-  app.listen(PORT, '127.0.0.1', () => {
-    console.log(`[通关助手] 本地后端服务已启动: http://127.0.0.1:${PORT}`);
+  app.listen(PORT, HOST, () => {
+    console.log(`[通关助手] 服务已启动: http://${HOST}:${PORT}`);
   });
 }
 

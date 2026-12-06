@@ -1,0 +1,30 @@
+[Unit]
+Description=Baoguan Academy (通关学院) Web Service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=__REMOTE_DIR__
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=__PORT__
+EnvironmentFile=-__REMOTE_DIR__/.env
+ExecStart=__NODE_BIN__ __REMOTE_DIR__/dist/server/index.js
+Restart=on-failure
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=baoguan-academy
+
+# 内核级安全沙箱：仅允许读写业务数据目录，与同机其他业务完全隔离
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=__REMOTE_DIR__/data
+
+[Install]
+WantedBy=multi-user.target

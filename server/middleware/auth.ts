@@ -51,9 +51,10 @@ export function setSessionCookie(res: Response, token: string, rememberMe = fals
 }
 
 export function clearSessionCookie(res: Response): void {
+  const secureFlag = process.env.COOKIE_SECURE === 'true' ? '; Secure' : '';
   res.setHeader(
     'Set-Cookie',
-    `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`
+    `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureFlag}`
   );
 }
 

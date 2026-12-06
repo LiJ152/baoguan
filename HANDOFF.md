@@ -4,20 +4,23 @@
 
 ---
 
-## 0. 当前断点快照（最新进度 · 2026-12-05）
+## 0. 当前断点快照（最新进度 · 2026-12-06）
 
-- **刚刚全部完成**：
-  1. **内置主流行业高频 HS 归类库扩充至 104 条**（通过 **33/33 全量单测**与浏览器实机验收 0 报错）：
-     - 完整覆盖中国外贸 **10 大主流行业**：机电设备（14）、电子芯片（14）、新能源电池（8）、汽车配件（10）、五金工具（10）、塑料化工（10）、纺织鞋服（10）、家居小家电（12）、食品美妆（8）、医疗仪器（8），每条含 10 位编码、中英文名、参考税率（含 9% 食用油增值税与 15% 高档香水消费税）、法定单位、监管条件、规范申报要素与查验避坑提示；
-     - 数据库启动自动幂等补种（绝不覆盖用户原有修改或使用次数），HS 归类库界面新增 10 大行业快捷筛选胶囊、默认展示 24 条一键展开及“实报以单一窗口最新年度税则核准”提示。
-  2. **全盘瘦身减法 + 上云前安全加固 + 首屏按需拆包**已落地（构建产物 22.82 MB → 1.14 MB、CSS 607 KB → 114 KB、首屏 JS 687 KB → 264 KB、附件鉴权+删单清孤立文件、登录注册防刷限流）。
-  3. **HS 编码批量导入导出 & 常用客户模板 30 秒复单**与 **4 项前置实战收口**均已完成，本地生产服务正运行在 `http://127.0.0.1:8787`。
-  4. **阿里云同机共存只读体检**已完成（全绿灯，未改动线上任何配置）：2 核 CPU、可用内存 2.5 GB、硬盘剩余 9.5 GB、线上已是 **Node v24.19.0**、`8787` 端口空闲、Nginx 与 `certbot` 均已就绪（线上已有 `autoeleclink.com` / `autoeleclink.net` 站点）。
+- **刚刚全部完成（已成功部署到阿里云生产服务器）**：
+  1. **「通关学院」已独立上线部署至阿里云服务器（与同机算力撮合平台完全隔离，零影响）**：
+     - 分配二级域名：`baoguan.autoeleclink.com`；
+     - 后端已新增纯 JS 生产编译（`tsconfig.server.json` → `dist/server/index.js`），由线上原生 **Node v24.19.0** 直接运行，无开发依赖；
+     - 已建立独立部署套件（`deploy/deploy.ps1`、`deploy/baoguan-academy.service`、`deploy/nginx.conf`、`deploy/.env.deploy.example`、`deploy/README.md`），后续更新只需在本地跑一行 `deploy\deploy.ps1`（自动保留线上数据库与附件）；
+     - 线上独立目录 `/opt/baoguan-academy`、独立低权限 `www-data` 沙箱守护进程 `baoguan-academy.service`（仅允许读写 `data/`）、独立本机端口 `127.0.0.1:8787`、独立 Nginx 站点与每日自动冷备脚本（保留 14 天）；
+     - 远端验收全部通过：原撮合平台 `suanli-platform.service`（3080 端口）维持 HTTP 200 零影响；通关学院经 Nginx 转发健康检查、首页、JS/CSS 静态资源、SPA 路由均返回 200，未登录访问 `/uploads/` 返回 401，全新线上库已灌入 **104 条** 10 大主流行业高频 HS 编码（`users` 为 0，等管理员首登设强密码）。
+  2. **此前已完成的功能基线**：104 条主流行业 HS 库 + 批量导入导出 + 常用客户模板 30 秒复单 + 团队多用户权限隔离 + 全盘瘦身（整包 1.14 MB，首屏 JS 264 KB）+ 7 套件 **33/33** 自动化测试全绿。
 - **目前正好停在这一步（下一步直接从这里接续）**：
-  - **主线任务：把「通关学院」以独立子域名 + Nginx + HTTPS 方式部署到阿里云（与撮合平台同机隔离运行，绝对不碰撮合平台代码、端口和数据库）**。
-  - **只差用户拍板 1 件事即可立刻动手上线**：
-    1. 确定分配给「通关学院」的二级域名（如 `baoguan.autoeleclink.com` 或 `baoguan.autoeleclink.net`）；
-    2. 确认域名解析后台是否已为该子域名加上指向这台服务器的 A 记录（加上后即可一步配齐部署脚本、`/opt/baoguan-academy` 守护进程、独立 Nginx 转发和 HTTPS 证书）。
+  - **公网 DNS 与 HTTPS 最后一公里**：经实测，`baoguan.autoeleclink.com` 尚未在域名服务商后台添加指向这台阿里云服务器的 `A` 记录，因此暂未签发 HTTPS 证书；
+  - **用户加完 DNS `A` 记录后，下一步直接执行**：
+    1. 重跑一次 `.\deploy\deploy.ps1`（会自动识别 DNS 生效、`certbot` 签发免费 HTTPS 证书并开启 `COOKIE_SECURE=true`）；
+    2. 用内置浏览器打开 `https://baoguan.autoeleclink.com` 做最终公网实机验收；
+    3. 用户首次打开网站创建线上强密码管理员账号，并在系统设置填入 DeepSeek Key 即可供团队公网使用；
+    4. 按用户确认，再决定是否到撮合平台对话窗口同步备案 `8787` 端口和 `baoguan-academy` 站点名。
 
 ---
 
@@ -33,7 +36,7 @@
   - **Node.js 24+**（使用原生 `node:sqlite`，零 C++ 原生编译依赖）
   - 后端：Express 5 + TypeScript，默认监听 `127.0.0.1:8787`，数据存在 `data/customs.db`（已被 `.gitignore` 忽略）
   - 前端：React 19 + Vite 6 + Tailwind CSS v4，开发端口 `5173`（代理 `/api` 与 `/uploads` 到 `8787`），生产构建输出至 `dist/web` 由后端托管
-  - 字体：本地离线打包 `@fontsource/plus-jakarta-sans` + `@fontsource/noto-sans-sc` + `@fontsource/jetbrains-mono`
+  - 字体：本地离线打包 `@fontsource/plus-jakarta-sans` + `@fontsource/jetbrains-mono`（中文使用系统高清无衬线字体栈）
   - 桌面一键启动：根目录 `launch.ps1` + `start.bat`（支持端口检测秒开、冷启动自动检查构建并弹出浏览器），用户本机桌面有快捷方式 `D:\桌面\通关学院.lnk`
 
 ---
@@ -73,15 +76,11 @@
 
 ---
 
-## 3. 阿里云共存部署只读体检结论（已完成调研，尚未上线）
+## 3. 阿里云共存部署架构（已上线，待补 DNS A 记录后自动签 HTTPS）
 
-- 用户已确认后续打算将「通关学院」与「算力撮合平台」挂在同一台阿里云 Ubuntu 22.04 服务器上，使用**独立子域名 + Nginx 转发 + 自动 HTTPS**，绝对不碰撮合平台任何代码、端口和数据库。
-- 只读体检结果（全绿灯）：
-  - 服务器余量充裕（2 核，可用内存 2.5 GB，剩余硬盘 9.5 GB）；
-  - 线上已安装 **Node v24.19.0**（直接原生支持 `node:sqlite`，无需升级 Node）；
-  - 撮合平台运行在独立目录与 `3080` 端口；**`8787` 端口空闲**；
-  - 线上 Nginx 正在运行（已有 `autoeleclink.com` / `autoeleclink.net` 站点），且已装 `certbot` 与 `acme.sh`。
-- 规划上线落点：独立目录 `/opt/baoguan-academy`、独立服务 `baoguan-academy.service`、监听 `127.0.0.1:8787`、独立 Nginx 站点配置 + `certbot` 证书 + `COOKIE_SECURE=true`。
+- **部署方式**：与算力撮合平台同机完全隔离共存，独立目录 `/opt/baoguan-academy`、独立低权限 `www-data` 守护进程 `baoguan-academy.service`（内核级 `ProtectSystem=strict` + `ReadWritePaths=/opt/baoguan-academy/data`）、独立本机端口 `127.0.0.1:8787`、独立 Nginx 站点 `/etc/nginx/sites-available/baoguan-academy`、每日自动冷备 `/etc/cron.daily/baoguan-academy-backup`（保留 14 天）。
+- **一键发版命令**：在项目根目录执行 `powershell -ExecutionPolicy Bypass -File .\deploy\deploy.ps1`（依赖本地被 `.gitignore` 屏蔽的 `.env.deploy`，自动保留线上数据库与附件，并在 DNS 解析就绪后自动通过 `certbot` 签发 HTTPS 并开启 `COOKIE_SECURE=true`）。
+- **安全红线**：公开仓库严禁包含真实公网 IP、管理员密码、SSH 私钥、`.env.deploy`、AI API Key 或本地 `data/` 数据库。
 
 ---
 
@@ -102,5 +101,6 @@ npm run dev
 
 ## 5. 待办与下一步
 
-- [ ] **阿里云正式上线**：待用户确定具体二级域名（如 `baoguan.autoeleclink.com`）并配好 DNS A 记录后，补齐本项目 `deploy/` 一键部署脚本并上线（绝不提交 `.env.deploy` 或任何密钥/IP）。
+- [ ] **补配 DNS A 记录并签发 HTTPS**：用户在域名解析后台给 `baoguan.autoeleclink.com` 添加指向阿里云服务器的 `A` 记录后，重跑 `.\deploy\deploy.ps1` 自动签发 HTTPS 并开启 `COOKIE_SECURE=true`，再用浏览器完成公网首屏验收。
+- [ ] **线上首次初始化**：用户首次打开 `https://baoguan.autoeleclink.com` 创建线上强密码管理员账号并配置 DeepSeek Key。
 - [ ] **真实单据深度磨合**：后续拿到真实业务发票/箱单/提单后，持续录入公司常用 HS 编码库并按实测微调提取与审单体验。
