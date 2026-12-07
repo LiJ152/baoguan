@@ -9,7 +9,7 @@
     "dev:server": "tsx watch server/index.ts",
     "dev:web": "vite",
     "build": "vite build",
-    "build:server": "tsc -p tsconfig.server.json",
+    "build:server": "tsc -p tsconfig.server.json && node -e \"const fs=require('fs');fs.mkdirSync('dist/server/db',{recursive:true});fs.copyFileSync('server/db/tariff2026.json.gz','dist/server/db/tariff2026.json.gz')\"",
     "start": "tsx server/index.ts",
     "start:prod": "node dist/server/index.js",
     "test": "vitest run",

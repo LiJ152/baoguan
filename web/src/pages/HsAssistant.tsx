@@ -13,6 +13,9 @@ import {
   Download,
   FileSpreadsheet,
   X,
+  BookOpen,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import {
   DeclarationDirection,
@@ -20,6 +23,8 @@ import {
   HsLibraryEntry,
   QUARANTINE_CATEGORY_DESC,
   REGULATORY_CONDITION_DESC,
+  TariffCatalogEntry,
+  TariffSearchResponse,
 } from '@shared/types/index.js';
 import { AiHsSuggestion, api } from '../api';
 
@@ -72,11 +77,24 @@ export const HsAssistant: React.FC<HsAssistantProps> = ({
   onHsCountChange,
   onNotify,
 }) => {
+  const [activeTab, setActiveTab] = useState<'tariff' | 'company'>('tariff');
   const [query, setQuery] = useState('');
   const [industry, setIndustry] = useState<HsIndustryId>('all');
   const [showAllRows, setShowAllRows] = useState(false);
   const [direction, setDirection] = useState<DeclarationDirection>('import');
   const [localList, setLocalList] = useState<HsLibraryEntry[]>([]);
+  const [tariffSection, setTariffSection] = useState('all');
+  const [tariffPage, setTariffPage] = useState(1);
+  const [tariffLoading, setTariffLoading] = useState(false);
+  const [tariffRes, setTariffRes] = useState<TariffSearchResponse>({
+    total: 0,
+    catalogTotal: 8972,
+    page: 1,
+    pageSize: 24,
+    totalPages: 1,
+    sections: [],
+    items: [],
+  });
   const [aiResults, setAiResults] = useState<AiHsSuggestion[]>([]);
   const [aiNotice, setAiNotice] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
@@ -118,9 +136,55 @@ export const HsAssistant: React.FC<HsAssistantProps> = ({
     }
   };
 
+  const loadTariff = async (kw: string, sec: string, pg: number) => {
+    setTariffLoading(true);
+    try {
+      const data = await api.searchTariffCatalog({
+        q: kw.trim(),
+        section: sec,
+        page: pg,
+        pageSize: 24,
+      });
+      setTariffRes(data);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '检索 2026 全量税则库失败', 'error');
+    } finally {
+      setTariffLoading(false);
+    }
+  };
+
   useEffect(() => {
     void loadLocal('');
   }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadTariff(query, tariffSection, tariffPage);
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [query, tariffSection, tariffPage]);
+
+  const handleOpenAddFromTariff = (entry: TariffCatalogEntry) => {
+    setForm({
+      hsCode: entry.baseHsCode10,
+      name: entry.name,
+      enName: '',
+      keywords: `${entry.name} ${entry.hs4Description.slice(0, 40)}`.trim(),
+      mfnDutyRate: entry.mfnDutyRate,
+      vatRate: entry.vatRate,
+      consumptionTaxRate: entry.consumptionTaxRate,
+      regulatoryConditions: '',
+      quarantineCategories: '',
+      legalUnit1: entry.legalUnit1 || '千克',
+      legalUnit2: '',
+      declarationElementsText:
+        entry.declarationElements.length > 0
+          ? entry.declarationElements.join('\n')
+          : '品牌类型\n出口享惠情况\n用途\n材质\n品牌(中文或外文名称)\n型号',
+      riskTips: `源自 ${entry.basis}（8 位税则号 ${entry.formattedCode}），请核实 10 位扩展码及实时监管条件`,
+    });
+    setShowAdd(true);
+  };
 
   const handleAiSuggest = async () => {
     if (!query.trim()) {
@@ -272,9 +336,9 @@ export const HsAssistant: React.FC<HsAssistantProps> = ({
     <div className="max-w-7xl mx-auto px-5 py-6 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-slate-900">HS 智能归类 & 常用商品记忆库</h1>
+          <h1 className="text-xl font-bold text-slate-900">HS 智能归类 & 2026 全量海关税则库</h1>
           <p className="text-sm text-slate-600 mt-0.5">
-            已收录 <strong>{localList.length}</strong> 条主流行业高频参考编码（支持 Excel 批量灌入公司税号；实报前请以单一窗口最新年度税则核准）
+            内置 <strong>{tariffRes.catalogTotal.toLocaleString()}</strong> 条 2026 中国海关全量税则（覆盖全 21 类 97 章）+ <strong>{localList.length}</strong> 条公司 10 位精选实务库
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -323,16 +387,19 @@ export const HsAssistant: React.FC<HsAssistantProps> = ({
               type="text"
               value={query}
               onChange={(e) => {
-                setQuery(e.target.value);
-                void loadLocal(e.target.value);
+                const v = e.target.value;
+                setQuery(v);
+                setTariffPage(1);
+                void loadLocal(v);
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   e.preventDefault();
                   void loadLocal(query);
+                  void loadTariff(query, tariffSection, 1);
                 }
               }}
-              placeholder="输入品名、材质、用途、功率或 10 位 HS 编码（即时筛选本地库；需要 AI 推理请点右侧按钮）..."
+              placeholder="输入品名、材质、用途或 2~10 位 HS 编码（同步秒搜 8,972 条全量税则与公司库；AI 推理请点右侧按钮）..."
               className="w-full pl-9 pr-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500"
             />
           </div>
@@ -405,134 +472,357 @@ export const HsAssistant: React.FC<HsAssistantProps> = ({
         )}
       </div>
 
-      {/* 10 大主流行业快捷筛选胶囊 */}
-      <div className="flex flex-wrap items-center gap-2">
-        {HS_INDUSTRIES.map((ind) => {
-          const cnt = ind.id === 'all' ? localList.length : industryCounts[ind.id] || 0;
-          if (ind.id !== 'all' && cnt === 0) return null;
-          const active = industry === ind.id;
-          return (
-            <button
-              key={ind.id}
-              type="button"
-              onClick={() => {
-                setIndustry(ind.id);
-                setShowAllRows(false);
-              }}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
-                active
-                  ? 'bg-[#0f294a] text-white! border-[#0f294a] shadow-xs'
-                  : 'bg-white text-slate-700 border-slate-200 hover:border-blue-300 hover:bg-blue-50/50'
-              }`}
-            >
-              <span>{ind.label}</span>
-              <span
-                className={`font-mono text-xs ${
-                  active ? 'text-blue-100' : 'text-slate-600'
-                }`}
-              >
-                {cnt}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* 本地常用归类记忆库列表 */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {visibleList.map((entry) => (
-          <div
-            key={entry.id}
-            className="bg-white rounded-xl border border-slate-200 p-4 hover:border-blue-300 transition-colors flex flex-col justify-between gap-3"
-          >
-            <div className="space-y-2">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono font-bold text-blue-700 text-base">{entry.hsCode}</span>
-                    <span className="text-xs text-slate-600">已复用 {entry.usageCount} 次</span>
-                  </div>
-                  <div className="font-semibold text-slate-900 mt-0.5">
-                    {entry.name}
-                    {entry.enName && <span className="text-xs font-normal text-slate-600 ml-2">{entry.enName}</span>}
-                  </div>
-                </div>
-                {isAdmin && (
-                  <button
-                    onClick={() => void handleDelete(entry.id, entry.name)}
-                    className="p-1.5 text-slate-600 hover:text-red-500 rounded"
-                    title="删除（仅管理员）"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-
-              <div className="flex flex-wrap gap-1.5 text-xs">
-                <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700">
-                  最惠国关税 {entry.mfnDutyRate}%
-                </span>
-                <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700">
-                  增值税 {entry.vatRate}%
-                </span>
-                {entry.consumptionTaxRate > 0 && (
-                  <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-800 font-medium">
-                    消费税 {entry.consumptionTaxRate}%
-                  </span>
-                )}
-                <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700">
-                  法定单位: {entry.legalUnit1}
-                  {entry.legalUnit2 ? ` / ${entry.legalUnit2}` : ''}
-                </span>
-                {entry.regulatoryConditions && (
-                  <span
-                    className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold inline-flex items-center gap-1"
-                    title={entry.regulatoryConditions
-                      .split('')
-                      .map((c) => `${c}: ${REGULATORY_CONDITION_DESC[c] || c}`)
-                      .join('；')}
-                  >
-                    <ShieldAlert className="w-3 h-3" /> 监管条件: {entry.regulatoryConditions}
-                  </span>
-                )}
-                {entry.quarantineCategories && (
-                  <span
-                    className="px-2 py-0.5 rounded bg-purple-100 text-purple-800 font-medium"
-                    title={entry.quarantineCategories
-                      .split('')
-                      .map((c) => `${c}: ${QUARANTINE_CATEGORY_DESC[c] || c}`)
-                      .join('；')}
-                  >
-                    检疫类别: {entry.quarantineCategories}
-                  </span>
-                )}
-              </div>
-
-              <div className="text-xs text-slate-600 bg-slate-50 rounded-lg p-2.5 border border-slate-100">
-                <span className="font-semibold text-slate-700">规范申报要素：</span>
-                {entry.declarationElements.map((el, i) => `${i}:${el}`).join(' | ')}
-              </div>
-
-              {entry.riskTips && (
-                <div className="text-xs text-amber-800 bg-amber-50/80 rounded-lg p-2.5 border border-amber-200/80 flex items-start gap-1.5">
-                  <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-                  <span>{entry.riskTips}</span>
-                </div>
-              )}
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {shouldCollapse && (
-        <div className="text-center pt-1">
+      {/* 双层词库切换 Tab：2026 全量税则库 vs 公司常用 10 位库 */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+        <div className="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200">
           <button
             type="button"
-            onClick={() => setShowAllRows(true)}
-            className="px-5 py-2.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-sm font-semibold text-slate-800 shadow-xs"
+            onClick={() => setActiveTab('tariff')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-colors ${
+              activeTab === 'tariff'
+                ? 'bg-[#0f294a] text-white! shadow-xs'
+                : 'text-slate-700 hover:text-slate-900'
+            }`}
           >
-            展开查看全部 {filteredLocalList.length} 条编码（还有 {filteredLocalList.length - visibleList.length} 条）
+            <BookOpen className="w-4 h-4" />
+            <span>2026 全量海关税则库</span>
+            <span
+              className={`font-mono text-xs px-1.5 py-0.5 rounded-full ${
+                activeTab === 'tariff' ? 'bg-white/20 text-white!' : 'bg-white text-slate-700'
+              }`}
+            >
+              {tariffRes.total.toLocaleString()}
+            </span>
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('company')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-colors ${
+              activeTab === 'company'
+                ? 'bg-[#0f294a] text-white! shadow-xs'
+                : 'text-slate-700 hover:text-slate-900'
+            }`}
+          >
+            <BookmarkPlus className="w-4 h-4" />
+            <span>公司常用 10 位实务库</span>
+            <span
+              className={`font-mono text-xs px-1.5 py-0.5 rounded-full ${
+                activeTab === 'company' ? 'bg-white/20 text-white!' : 'bg-white text-slate-700'
+              }`}
+            >
+              {localList.length}
+            </span>
+          </button>
+        </div>
+
+        {activeTab === 'tariff' && (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <select
+              value={tariffSection}
+              onChange={(e) => {
+                setTariffSection(e.target.value);
+                setTariffPage(1);
+              }}
+              className="border border-slate-300 rounded-lg px-3 py-2 bg-white text-slate-800 font-medium max-w-xs"
+            >
+              <option value="all">全部 21 大类（共 {tariffRes.catalogTotal.toLocaleString()} 条）</option>
+              {tariffRes.sections.map((sec) => (
+                <option key={sec.section} value={sec.section}>
+                  {sec.section}（{sec.count}）
+                </option>
+              ))}
+            </select>
+            {tariffLoading && <Loader2 className="w-4 h-4 animate-spin text-blue-600" />}
+          </div>
+        )}
+      </div>
+
+      {/* 视图 A：2026 全量中国海关税则参考库（8,972 条，分页毫秒检索） */}
+      {activeTab === 'tariff' && (
+        <div className="space-y-4">
+          <div className="text-xs text-slate-700 bg-blue-50/70 border border-blue-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+            <span>
+              本视图收录 <strong>2026 版《中华人民共和国进出口税则》全部 21 类 97 章共 {tariffRes.catalogTotal.toLocaleString()} 条 8 位基础子目</strong>（含法定单位、9%/13% 增值税率、出口退税率与官方税则页码）。具体 10 位扩展后缀与动态监管条件（A/B/L 等），实报前请核对单一窗口，确认后可一键收录至公司 10 位库。
+            </span>
+          </div>
+
+          {tariffRes.items.length === 0 ? (
+            <div className="bg-white rounded-xl border border-slate-200 p-10 text-center space-y-2">
+              <div className="text-sm font-semibold text-slate-800">
+                2026 全量税则库暂未匹配到「{query}」
+              </div>
+              <p className="text-xs text-slate-600">
+                可尝试精简关键词（例如搜材质、品类大词或前 4 位编码），或点击上方「AI 智能归类推理」让大模型推荐候选税号。
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {tariffRes.items.map((entry) => {
+                const alreadyInCompany = localList.some((h) => h.hsCode.startsWith(entry.code8));
+                return (
+                  <div
+                    key={entry.code8}
+                    className="bg-white rounded-xl border border-slate-200 p-4 hover:border-blue-300 transition-colors flex flex-col justify-between gap-3"
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono font-bold text-blue-700 text-base">
+                              {entry.formattedCode}
+                            </span>
+                            <span className="text-xs px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono">
+                              第 {entry.chapter} 章
+                            </span>
+                            {alreadyInCompany && (
+                              <span className="text-xs px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-medium inline-flex items-center gap-0.5">
+                                <Check className="w-3 h-3" /> 公司库已有
+                              </span>
+                            )}
+                          </div>
+                          <div className="font-semibold text-slate-900 mt-1 leading-snug">
+                            {entry.name}
+                          </div>
+                          {entry.hs4Description && (
+                            <div className="text-xs text-slate-600 mt-0.5 line-clamp-2">
+                              税目 {entry.code8.slice(0, 4)}：{entry.hs4Description}
+                            </div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenAddFromTariff(entry)}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2.5 py-1.5 rounded-lg shrink-0 whitespace-nowrap"
+                        >
+                          <BookmarkPlus className="w-3.5 h-3.5" /> 收录到公司 10 位库
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5 text-xs">
+                        <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-800">
+                          参考关税 {entry.mfnDutyRate}%
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded font-medium ${
+                            entry.vatRate === 9
+                              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                              : 'bg-slate-100 text-slate-800'
+                          }`}
+                        >
+                          增值税 {entry.vatRate}%
+                        </span>
+                        {entry.exportRebateRate !== null && (
+                          <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800">
+                            出口退税 {entry.exportRebateRate}%
+                          </span>
+                        )}
+                        {entry.consumptionTaxRate > 0 && (
+                          <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-800 font-medium">
+                            消费税 {entry.consumptionTaxRate}%
+                          </span>
+                        )}
+                        <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-800 font-medium">
+                          法定单位: {entry.legalUnit1}
+                        </span>
+                      </div>
+
+                      {entry.declarationElements.length > 0 && (
+                        <div className="text-xs text-slate-700 bg-slate-50 rounded-lg p-2.5 border border-slate-100">
+                          <span className="font-semibold text-slate-800">参考申报要素：</span>
+                          {entry.declarationElements.join(' | ')}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 pt-0.5">
+                        <span>{entry.section}</span>
+                        <span>{entry.basis}</span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* 分页控制条 */}
+          {tariffRes.total > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-white rounded-xl border border-slate-200 px-4 py-3 text-sm">
+              <div className="text-xs text-slate-700">
+                共命中 <strong>{tariffRes.total.toLocaleString()}</strong> 条，当前第{' '}
+                <strong className="font-mono">{tariffRes.page}</strong> /{' '}
+                <span className="font-mono">{tariffRes.totalPages}</span> 页
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={tariffRes.page <= 1}
+                  onClick={() => setTariffPage((p) => Math.max(1, p - 1))}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-slate-800 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg disabled:opacity-40"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" /> 上一页
+                </button>
+                <button
+                  type="button"
+                  disabled={tariffRes.page >= tariffRes.totalPages}
+                  onClick={() => setTariffPage((p) => Math.min(tariffRes.totalPages, p + 1))}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-slate-800 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg disabled:opacity-40"
+                >
+                  下一页 <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 视图 B：公司常用 10 位实务库（含 10 大行业筛选、完整监管条件与检疫类别） */}
+      {activeTab === 'company' && (
+        <div className="space-y-4">
+          {filteredLocalList.length === 0 && query.trim() && tariffRes.total > 0 && (
+            <div className="bg-blue-50 border border-blue-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm">
+              <span className="text-slate-800">
+                公司常用 10 位库暂未收录「<strong>{query}</strong>」，但 <strong>2026 全量海关税则库已命中 {tariffRes.total} 条</strong>。
+              </span>
+              <button
+                type="button"
+                onClick={() => setActiveTab('tariff')}
+                className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white! text-xs font-semibold shrink-0"
+              >
+                切到全量税则库查看 →
+              </button>
+            </div>
+          )}
+
+          {/* 10 大主流行业快捷筛选胶囊 */}
+          <div className="flex flex-wrap items-center gap-2">
+            {HS_INDUSTRIES.map((ind) => {
+              const cnt = ind.id === 'all' ? localList.length : industryCounts[ind.id] || 0;
+              if (ind.id !== 'all' && cnt === 0) return null;
+              const active = industry === ind.id;
+              return (
+                <button
+                  key={ind.id}
+                  type="button"
+                  onClick={() => {
+                    setIndustry(ind.id);
+                    setShowAllRows(false);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
+                    active
+                      ? 'bg-[#0f294a] text-white! border-[#0f294a] shadow-xs'
+                      : 'bg-white text-slate-700 border-slate-200 hover:border-blue-300 hover:bg-blue-50/50'
+                  }`}
+                >
+                  <span>{ind.label}</span>
+                  <span
+                    className={`font-mono text-xs ${
+                      active ? 'text-blue-100' : 'text-slate-600'
+                    }`}
+                  >
+                    {cnt}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* 本地常用归类记忆库列表 */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {visibleList.map((entry) => (
+              <div
+                key={entry.id}
+                className="bg-white rounded-xl border border-slate-200 p-4 hover:border-blue-300 transition-colors flex flex-col justify-between gap-3"
+              >
+                <div className="space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-bold text-blue-700 text-base">{entry.hsCode}</span>
+                        <span className="text-xs text-slate-600">已复用 {entry.usageCount} 次</span>
+                      </div>
+                      <div className="font-semibold text-slate-900 mt-0.5">
+                        {entry.name}
+                        {entry.enName && <span className="text-xs font-normal text-slate-600 ml-2">{entry.enName}</span>}
+                      </div>
+                    </div>
+                    {isAdmin && (
+                      <button
+                        onClick={() => void handleDelete(entry.id, entry.name)}
+                        className="p-1.5 text-slate-600 hover:text-red-500 rounded"
+                        title="删除（仅管理员）"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5 text-xs">
+                    <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                      最惠国关税 {entry.mfnDutyRate}%
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                      增值税 {entry.vatRate}%
+                    </span>
+                    {entry.consumptionTaxRate > 0 && (
+                      <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-800 font-medium">
+                        消费税 {entry.consumptionTaxRate}%
+                      </span>
+                    )}
+                    <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700">
+                      法定单位: {entry.legalUnit1}
+                      {entry.legalUnit2 ? ` / ${entry.legalUnit2}` : ''}
+                    </span>
+                    {entry.regulatoryConditions && (
+                      <span
+                        className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold inline-flex items-center gap-1"
+                        title={entry.regulatoryConditions
+                          .split('')
+                          .map((c) => `${c}: ${REGULATORY_CONDITION_DESC[c] || c}`)
+                          .join('；')}
+                      >
+                        <ShieldAlert className="w-3 h-3" /> 监管条件: {entry.regulatoryConditions}
+                      </span>
+                    )}
+                    {entry.quarantineCategories && (
+                      <span
+                        className="px-2 py-0.5 rounded bg-purple-100 text-purple-800 font-medium"
+                        title={entry.quarantineCategories
+                          .split('')
+                          .map((c) => `${c}: ${QUARANTINE_CATEGORY_DESC[c] || c}`)
+                          .join('；')}
+                      >
+                        检疫类别: {entry.quarantineCategories}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="text-xs text-slate-600 bg-slate-50 rounded-lg p-2.5 border border-slate-100">
+                    <span className="font-semibold text-slate-700">规范申报要素：</span>
+                    {entry.declarationElements.map((el, i) => `${i}:${el}`).join(' | ')}
+                  </div>
+
+                  {entry.riskTips && (
+                    <div className="text-xs text-amber-800 bg-amber-50/80 rounded-lg p-2.5 border border-amber-200/80 flex items-start gap-1.5">
+                      <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                      <span>{entry.riskTips}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {shouldCollapse && (
+            <div className="text-center pt-1">
+              <button
+                type="button"
+                onClick={() => setShowAllRows(true)}
+                className="px-5 py-2.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-sm font-semibold text-slate-800 shadow-xs"
+              >
+                展开查看全部 {filteredLocalList.length} 条编码（还有 {filteredLocalList.length - visibleList.length} 条）
+              </button>
+            </div>
+          )}
         </div>
       )}
 

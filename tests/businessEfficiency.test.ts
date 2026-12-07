@@ -20,6 +20,11 @@ import {
 } from '../server/services/hs/hsExcelService.js';
 import { createUser } from '../server/db/userStore.js';
 import { INITIAL_DECLARATIONS, INITIAL_HS_LIBRARY } from '../server/db/seedData.js';
+import {
+  getTariffCatalogTotal,
+  lookupTariffByHsCode,
+  searchTariffCatalog,
+} from '../server/db/tariffCatalog.js';
 
 describe('HS 编码批量导入导出 & 常用客户模板复单专项单测', () => {
   const suffix = Date.now().toString(36).slice(-5);
@@ -225,5 +230,36 @@ describe('HS 编码批量导入导出 & 常用客户模板复单专项单测', (
     }
     expect(seen.size).toBe(INITIAL_HS_LIBRARY.length);
     expect(searchHsLibrary('').length).toBeGreaterThanOrEqual(INITIAL_HS_LIBRARY.length);
+  });
+
+  it('2026 全量中国海关税则参考库加载完整（8900+ 条）并支持毫秒级编码/中文分页检索', () => {
+    const total = getTariffCatalogTotal();
+    expect(total).toBeGreaterThanOrEqual(8900);
+
+    // 1. 按 10 位编码反查前 8 位官方税则
+    const battery = lookupTariffByHsCode('8507600090');
+    expect(battery).not.toBeNull();
+    expect(battery!.code8).toBe('85076000');
+    expect(battery!.name).toContain('锂离子蓄电池');
+    expect(battery!.vatRate).toBe(13);
+    expect(battery!.legalUnit1.length).toBeGreaterThan(0);
+
+    // 2. 农产品 9% 增值税率区分
+    const horse = lookupTariffByHsCode('01012100');
+    expect(horse).not.toBeNull();
+    expect(horse!.vatRate).toBe(9);
+
+    // 3. 中文关键词分页检索 & 21 大类统计
+    const res = searchTariffCatalog({ q: '葡萄酒', page: 1, pageSize: 10 });
+    expect(res.catalogTotal).toBe(total);
+    expect(res.sections.length).toBeGreaterThanOrEqual(20);
+    expect(res.total).toBeGreaterThan(0);
+    expect(res.items.length).toBeLessThanOrEqual(10);
+
+    // 4. 大类过滤与翻页边界
+    const sec0 = res.sections[0].section;
+    const secRes = searchTariffCatalog({ section: sec0, page: 2, pageSize: 24 });
+    expect(secRes.items.every((it) => it.section === sec0)).toBe(true);
+    expect(secRes.page).toBeLessThanOrEqual(secRes.totalPages);
   });
 });

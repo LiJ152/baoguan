@@ -208,6 +208,38 @@ export interface HsImportCommitResult {
   totalProcessed: number;
 }
 
+export interface TariffCatalogEntry {
+  code8: string; // 8位官方税则子目
+  formattedCode: string; // 展示用 XXXX.XXXX
+  baseHsCode10: string; // 10位基础参考码（末尾补00，实报需核对10位扩展码）
+  chapter: string; // 两位章号（01~97）
+  section: string; // 二十一大类名称
+  name: string; // 规范中文品名
+  hs4Description: string; // 所属4位税目中文说明
+  mfnDutyRate: number; // 参考最惠国关税率 (%)
+  vatRate: number; // 增值税率 (%)
+  consumptionTaxRate: number; // 消费税率 (%)
+  exportRebateRate: number | null; // 出口退税率 (%)
+  legalUnit1: string; // 法定计量单位
+  declarationElements: string[]; // 官方规范申报要素
+  basis: string; // 2026税则页码出处
+}
+
+export interface TariffSectionStat {
+  section: string;
+  count: number;
+}
+
+export interface TariffSearchResponse {
+  total: number;
+  catalogTotal: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  sections: TariffSectionStat[];
+  items: TariffCatalogEntry[];
+}
+
 export type DeclarationTemplateScope = 'personal' | 'team';
 
 export interface DeclarationTemplate {

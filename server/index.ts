@@ -35,6 +35,7 @@ import {
   UPLOADS_DIR,
   upsertHsEntry,
 } from './db/database.js';
+import { lookupTariffByHsCode, searchTariffCatalog } from './db/tariffCatalog.js';
 import { parseUploadedFile } from './services/parser/fileParser.js';
 import {
   exportHsLibraryExcel,
@@ -367,6 +368,25 @@ app.post('/api/declarations/export/excel', requireAuth, async (req, res) => {
 app.get('/api/hs', requireAuth, (req, res) => {
   const q = typeof req.query.q === 'string' ? req.query.q : '';
   res.json(searchHsLibrary(q));
+});
+
+app.get('/api/hs/tariff', requireAuth, (req, res) => {
+  try {
+    const q = typeof req.query.q === 'string' ? req.query.q : '';
+    const section = typeof req.query.section === 'string' ? req.query.section : '';
+    const chapter = typeof req.query.chapter === 'string' ? req.query.chapter : '';
+    const page = Number(req.query.page) || 1;
+    const pageSize = Number(req.query.pageSize) || 24;
+    res.json(searchTariffCatalog({ q, section, chapter, page, pageSize }));
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : '检索 2026 全量税则库失败' });
+  }
+});
+
+app.get('/api/hs/tariff/:code', requireAuth, (req, res) => {
+  const entry = lookupTariffByHsCode(String(req.params.code || ''));
+  if (!entry) return res.status(404).json({ error: '2026 全量税则库未匹配到该编码' });
+  res.json(entry);
 });
 
 app.get('/api/hs/template', requireAuth, async (_req, res) => {

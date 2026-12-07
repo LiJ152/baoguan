@@ -32,6 +32,7 @@ import {
   INCOTERMS,
   normalizePackageType,
   PACKAGE_TYPES,
+  TariffCatalogEntry,
   TRADE_MODES,
   TRANSPORT_MODES,
 } from '@shared/types/index.js';
@@ -94,6 +95,26 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   const [showSaveTplModal, setShowSaveTplModal] = useState(false);
   const [hsPickerIndex, setHsPickerIndex] = useState<number | null>(null);
   const [hsPickerQuery, setHsPickerQuery] = useState('');
+  const [hsPickerTab, setHsPickerTab] = useState<'company' | 'tariff'>('company');
+  const [hsPickerTariffList, setHsPickerTariffList] = useState<TariffCatalogEntry[]>([]);
+  const [hsPickerTariffTotal, setHsPickerTariffTotal] = useState(0);
+  const [hsPickerTariffLoading, setHsPickerTariffLoading] = useState(false);
+
+  useEffect(() => {
+    if (hsPickerIndex === null) return;
+    const timer = window.setTimeout(() => {
+      setHsPickerTariffLoading(true);
+      void api
+        .searchTariffCatalog({ q: hsPickerQuery.trim(), page: 1, pageSize: 24 })
+        .then((res) => {
+          setHsPickerTariffList(res.items);
+          setHsPickerTariffTotal(res.total);
+        })
+        .catch(() => {})
+        .finally(() => setHsPickerTariffLoading(false));
+    }, 160);
+    return () => window.clearTimeout(timer);
+  }, [hsPickerIndex, hsPickerQuery]);
 
   useEffect(() => {
     setLoading(true);
@@ -451,6 +472,24 @@ export const Workspace: React.FC<WorkspaceProps> = ({
     setHsPickerIndex(null);
     setHsPickerQuery('');
     onNotify(`已套用 ${entry.hsCode}（${entry.name}）的税率与监管条件`, 'success');
+  };
+
+  const applyTariffToRow = (idx: number, entry: TariffCatalogEntry) => {
+    updateItem(idx, {
+      hsCode: entry.baseHsCode10,
+      name: entry.name,
+      legalUnit1: entry.legalUnit1 || '千克',
+      mfnDutyRate: entry.mfnDutyRate,
+      vatRate: entry.vatRate,
+      consumptionTaxRate: entry.consumptionTaxRate,
+      consumptionTaxMode: entry.consumptionTaxRate > 0 ? 'ad_valorem' : 'none',
+    });
+    setHsPickerIndex(null);
+    setHsPickerQuery('');
+    onNotify(
+      `已从 2026 税则库套用 ${entry.baseHsCode10}（${entry.name}），请核实 10 位扩展码及监管条件`,
+      'info'
+    );
   };
 
   const fieldCls = (path: string, base = '') =>
@@ -1817,38 +1856,105 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="p-3 border-b border-slate-100">
+            <div className="p-3 border-b border-slate-100 space-y-2.5">
               <input
                 autoFocus
                 value={hsPickerQuery}
                 onChange={(e) => setHsPickerQuery(e.target.value)}
-                placeholder="输入品名、关键词或 HS 编码筛选..."
+                placeholder="输入品名、关键词或 2~10 位 HS 编码，同步检索公司库与 2026 全量 8,972 条税则..."
                 className="w-full text-sm border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:border-blue-500"
               />
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setHsPickerTab('company')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                    hsPickerTab === 'company'
+                      ? 'bg-[#0f294a] text-white!'
+                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
+                >
+                  公司常用 10 位库（{filteredHsPicker.length}）
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setHsPickerTab('tariff')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                    hsPickerTab === 'tariff'
+                      ? 'bg-[#0f294a] text-white!'
+                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
+                >
+                  2026 全量税则库（{hsPickerTariffTotal.toLocaleString()}）
+                </button>
+                {hsPickerTariffLoading && <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />}
+              </div>
             </div>
             <div className="p-3 overflow-y-auto space-y-2 flex-1">
-              {filteredHsPicker.length === 0 ? (
+              {hsPickerTab === 'company' ? (
+                filteredHsPicker.length === 0 ? (
+                  <div className="p-6 text-center space-y-2">
+                    <div className="text-xs text-slate-700">
+                      公司常用库未命中，
+                      {hsPickerTariffTotal > 0
+                        ? `但 2026 全量税则库已命中 ${hsPickerTariffTotal} 条！`
+                        : '可切换「2026 全量税则库」或前往「HS 归类库」用 AI 推理'}
+                    </div>
+                    {hsPickerTariffTotal > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setHsPickerTab('tariff')}
+                        className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white! text-xs font-semibold"
+                      >
+                        查看 2026 全量税则命中项 →
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  filteredHsPicker.map((entry) => (
+                    <div
+                      key={entry.id}
+                      onClick={() => applyHsToRow(hsPickerIndex, entry)}
+                      className="p-3 rounded-lg border border-slate-200 hover:border-blue-400 hover:bg-blue-50/40 cursor-pointer flex items-center justify-between gap-3"
+                    >
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono font-bold text-blue-700 text-sm">{entry.hsCode}</span>
+                          <span className="font-semibold text-slate-900 text-sm">{entry.name}</span>
+                        </div>
+                        <div className="text-xs text-slate-600 mt-1">
+                          关税 {entry.mfnDutyRate}% · 增值税 {entry.vatRate}% · 法1单位 {entry.legalUnit1}
+                          {entry.regulatoryConditions ? ` · 监管 ${entry.regulatoryConditions}` : ''}
+                        </div>
+                      </div>
+                      <span className="text-xs font-medium text-blue-600 shrink-0">点击套用 →</span>
+                    </div>
+                  ))
+                )
+              ) : hsPickerTariffList.length === 0 ? (
                 <div className="p-6 text-center text-xs text-slate-600">
-                  本地归类库未命中，可前往顶部「HS 归类助手」用 AI 推理并一键收录
+                  2026 全量税则库未命中，请尝试精简品名关键词或按前 4 位编码查询
                 </div>
               ) : (
-                filteredHsPicker.map((entry) => (
+                hsPickerTariffList.map((entry) => (
                   <div
-                    key={entry.id}
-                    onClick={() => applyHsToRow(hsPickerIndex, entry)}
+                    key={entry.code8}
+                    onClick={() => applyTariffToRow(hsPickerIndex, entry)}
                     className="p-3 rounded-lg border border-slate-200 hover:border-blue-400 hover:bg-blue-50/40 cursor-pointer flex items-center justify-between gap-3"
                   >
-                    <div>
+                    <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="font-mono font-bold text-blue-700 text-sm">{entry.hsCode}</span>
-                        <span className="font-semibold text-slate-900 text-sm">{entry.name}</span>
+                        <span className="font-mono font-bold text-blue-700 text-sm">{entry.formattedCode}</span>
+                        <span className="font-semibold text-slate-900 text-sm truncate">{entry.name}</span>
                       </div>
+                      {entry.hs4Description && (
+                        <div className="text-xs text-slate-600 truncate mt-0.5">{entry.hs4Description}</div>
+                      )}
                       <div className="text-xs text-slate-600 mt-1">
-                        关税 {entry.mfnDutyRate}% · 增值税 {entry.vatRate}% · 法1单位 {entry.legalUnit1}
-                        {entry.regulatoryConditions ? ` · 监管 ${entry.regulatoryConditions}` : ''}
+                        参考关税 {entry.mfnDutyRate}% · 增值税 {entry.vatRate}% · 法1单位 {entry.legalUnit1} · {entry.basis}
                       </div>
                     </div>
-                    <span className="text-xs font-medium text-blue-600 shrink-0">点击套用 →</span>
+                    <span className="text-xs font-medium text-blue-600 shrink-0">套用基础码 →</span>
                   </div>
                 ))
               )}

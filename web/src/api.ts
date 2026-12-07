@@ -15,6 +15,8 @@ import {
   HsImportPreviewResult,
   HsLibraryEntry,
   PublicUser,
+  TariffCatalogEntry,
+  TariffSearchResponse,
   TaxCalculationResult,
   TeamPolicySettings,
   UploadedAttachment,
@@ -351,6 +353,26 @@ export const api = {
     const sp = new URLSearchParams();
     if (q) sp.set('q', q);
     return request<HsLibraryEntry[]>(`/api/hs?${sp.toString()}`);
+  },
+
+  searchTariffCatalog(params: {
+    q?: string;
+    section?: string;
+    chapter?: string;
+    page?: number;
+    pageSize?: number;
+  }) {
+    const sp = new URLSearchParams();
+    if (params.q) sp.set('q', params.q);
+    if (params.section && params.section !== 'all') sp.set('section', params.section);
+    if (params.chapter) sp.set('chapter', params.chapter);
+    if (params.page) sp.set('page', String(params.page));
+    if (params.pageSize) sp.set('pageSize', String(params.pageSize));
+    return request<TariffSearchResponse>(`/api/hs/tariff?${sp.toString()}`);
+  },
+
+  lookupTariffByCode(code: string) {
+    return request<TariffCatalogEntry>(`/api/hs/tariff/${encodeURIComponent(code)}`);
   },
 
   async downloadHsTemplate() {
