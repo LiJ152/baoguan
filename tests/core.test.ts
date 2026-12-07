@@ -4,7 +4,7 @@ import { runDeclarationAudit } from '../shared/rules/auditEngine.js';
 import { calculateDeclarationTaxes } from '../shared/tax/taxCalculator.js';
 import { INITIAL_DECLARATIONS } from '../server/db/seedData.js';
 import { exportDeclarationExcel } from '../server/services/exporter/excelExporter.js';
-import { Declaration } from '../shared/types/index.js';
+import { Declaration, normalizePackageType } from '../shared/types/index.js';
 
 function clone<T>(v: T): T {
   return JSON.parse(JSON.stringify(v)) as T;
@@ -132,5 +132,19 @@ describe('单一窗口 Excel 模板导出 (excelExporter)', () => {
       '审单与税费核对报告',
     ]);
     expect(wb.getWorksheet('商品明细（单一窗口导入）')?.rowCount).toBe(3); // 标题行 + 2项商品
+  });
+});
+
+describe('包装种类归一化 (normalizePackageType)', () => {
+  it('将 AI 提取的常见中英文包装描述映射为海关标准枚举，避免下拉错位', () => {
+    expect(normalizePackageType('木箱')).toBe('天然木箱');
+    expect(normalizePackageType('5 WOODEN CASES')).toBe('天然木箱');
+    expect(normalizePackageType('胶合板箱')).toBe('胶合板/再生木箱');
+    expect(normalizePackageType('PLYWOOD CASE')).toBe('胶合板/再生木箱');
+    expect(normalizePackageType('纸箱')).toBe('纸制或纤维板制盒/箱');
+    expect(normalizePackageType('CARTONS')).toBe('纸制或纤维板制盒/箱');
+    expect(normalizePackageType('托盘')).toBe('天然木托盘');
+    expect(normalizePackageType('天然木箱')).toBe('天然木箱');
+    expect(normalizePackageType('')).toBe('');
   });
 });

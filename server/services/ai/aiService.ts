@@ -6,6 +6,7 @@ import {
   DeclarationDirection,
   DeclarationItem,
   Incoterm,
+  normalizePackageType,
 } from '../../../shared/types/index.js';
 import { TrainingLesson } from '../../../shared/types/training.js';
 import { ParsedFileContent } from '../parser/fileParser.js';
@@ -312,7 +313,7 @@ export async function extractDocumentWithAi(
     "incoterm": "CIF|FOB|CFR|EXW|DDP|DAP|FCA",
     "currency": "USD",
     "packages": 0,
-    "packageType": "",
+    "packageType": "纸制或纤维板制盒/箱|天然木箱|胶合板/再生木箱|天然木托盘|塑料袋/编织袋|桶装|散装|裸装|其他包装",
     "grossWeight": 0,
     "netWeight": 0,
     "freight": 0,
@@ -376,6 +377,9 @@ export async function extractDocumentWithAi(
         : 'invoice';
 
   const headerPatch: Partial<Declaration> = { ...(parsedJson.header || {}) };
+  if (headerPatch.packageType) {
+    headerPatch.packageType = normalizePackageType(headerPatch.packageType);
+  }
   // 双保险：若原单据文本中出现 18 位统一社会信用代码但模型漏提，自动正则补齐
   if (!headerPatch.domesticCreditCode?.trim() && parsed.extractedText) {
     const creditMatch = parsed.extractedText.match(/\b(9[123]\d{6}[0-9A-HJ-NPQRTUWXY]{10})\b/i);

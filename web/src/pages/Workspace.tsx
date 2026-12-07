@@ -30,6 +30,7 @@ import {
   DeclarationStatus,
   HsLibraryEntry,
   INCOTERMS,
+  normalizePackageType,
   PACKAGE_TYPES,
   TRADE_MODES,
   TRANSPORT_MODES,
@@ -348,6 +349,9 @@ export const Workspace: React.FC<WorkspaceProps> = ({
           (nextHeader as Record<string, unknown>)[k] = v;
         }
       }
+      if (nextHeader.packageType) {
+        nextHeader.packageType = normalizePackageType(String(nextHeader.packageType));
+      }
       const nextCurrency = String(nextHeader.currency || prev.currency || 'USD').toUpperCase();
       if (nextHeader.currency && nextCurrency !== prev.currency) {
         const mappedRate = settings?.defaultCurrencyRates?.[nextCurrency];
@@ -605,18 +609,18 @@ export const Workspace: React.FC<WorkspaceProps> = ({
       <div className="flex-1 flex overflow-hidden">
         {/* 左栏：原始单据 AI 提取 + 三单交叉核对表 */}
         {showLeftPanel && (
-          <aside className="w-64 shrink-0 bg-white border-r border-slate-200 flex flex-col overflow-y-auto p-3.5 space-y-4">
+          <aside className="w-72 shrink-0 bg-white border-r border-slate-200 flex flex-col overflow-y-auto p-3.5 space-y-4">
             {/* 上传 / 粘贴文字 AI 提取 */}
             <div className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                  <Upload className="w-4 h-4 text-blue-600" /> 原始单据 AI 提取
+                <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5 whitespace-nowrap">
+                  <Upload className="w-4 h-4 text-blue-600 shrink-0" /> 原始单据 AI 提取
                 </div>
-                <div className="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200 text-xs">
+                <div className="inline-flex shrink-0 rounded-lg bg-slate-100 p-0.5 border border-slate-200 text-xs">
                   <button
                     type="button"
                     onClick={() => setExtractMode('file')}
-                    className={`px-2 py-0.5 rounded-md font-semibold transition-colors ${
+                    className={`px-2 py-0.5 rounded-md font-semibold whitespace-nowrap transition-colors ${
                       extractMode === 'file' ? 'bg-blue-600 text-white!' : 'text-slate-700'
                     }`}
                   >
@@ -625,7 +629,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                   <button
                     type="button"
                     onClick={() => setExtractMode('text')}
-                    className={`px-2 py-0.5 rounded-md font-semibold transition-colors ${
+                    className={`px-2 py-0.5 rounded-md font-semibold whitespace-nowrap transition-colors ${
                       extractMode === 'text' ? 'bg-blue-600 text-white!' : 'text-slate-700'
                     }`}
                   >
@@ -1166,6 +1170,9 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                       'min-w-0 flex-1 border border-slate-300 rounded-lg px-1.5 py-1.5 bg-white'
                     )}
                   >
+                    {dec.packageType && !PACKAGE_TYPES.includes(dec.packageType) && (
+                      <option value={dec.packageType}>{dec.packageType}</option>
+                    )}
                     {PACKAGE_TYPES.map((p) => (
                       <option key={p} value={p}>
                         {p}

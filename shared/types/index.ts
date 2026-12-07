@@ -471,6 +471,28 @@ export const PACKAGE_TYPES = [
   '其他包装',
 ];
 
+/**
+ * 将 AI 或人工输入的常见外贸中英文包装表述归一化为海关标准 PACKAGE_TYPES 枚举，
+ * 避免表单下拉框无法回显、与草单/审单内容不一致。
+ */
+export function normalizePackageType(raw?: string): string {
+  const text = (raw || '').trim();
+  if (!text) return '';
+  if (PACKAGE_TYPES.includes(text)) return text;
+  if (/(胶合板|再生木|复合木|免熏蒸|PLYWOOD)/i.test(text)) return '胶合板/再生木箱';
+  if (/(托盘|栈板|卡板|PALLET)/i.test(text)) return '天然木托盘';
+  if (/(天然木|实木|原木|木箱|木质|WOODEN|WOOD\s*(?:CASE|BOX|CRATE)|CRATE)/i.test(text)) {
+    return '天然木箱';
+  }
+  if (/(纸箱|纸盒|纸制|纤维板|瓦楞|CARTON|CTN)/i.test(text)) return '纸制或纤维板制盒/箱';
+  if (/(塑料袋|编织袋|袋装|BAG|SACK)/i.test(text)) return '塑料袋/编织袋';
+  if (/(桶装|铁桶|塑桶|圆桶|DRUM|BARREL)/i.test(text)) return '桶装';
+  if (/(散装|BULK)/i.test(text)) return '散装';
+  if (/(裸装|NUDE|UNPACKED)/i.test(text)) return '裸装';
+  const matched = PACKAGE_TYPES.find((p) => text.includes(p) || p.includes(text));
+  return matched || '其他包装';
+}
+
 export const DEFAULT_CURRENCY_RATES: Record<string, number> = {
   USD: 7.185,
   EUR: 7.762,

@@ -326,15 +326,20 @@ export const HsAssistant: React.FC<HsAssistantProps> = ({
                 setQuery(e.target.value);
                 void loadLocal(e.target.value);
               }}
-              onKeyDown={(e) => e.key === 'Enter' && void handleAiSuggest()}
-              placeholder="输入品名、材质、用途、功率或 10 位 HS 编码（如：伺服电机 2.5kW、锂电池、红酒）..."
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void loadLocal(query);
+                }
+              }}
+              placeholder="输入品名、材质、用途、功率或 10 位 HS 编码（即时筛选本地库；需要 AI 推理请点右侧按钮）..."
               className="w-full pl-9 pr-3 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500"
             />
           </div>
           <button
             onClick={() => void handleAiSuggest()}
             disabled={aiLoading}
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 rounded-lg shadow-sm"
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium text-white! bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 rounded-lg shadow-sm"
           >
             {aiLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
             AI 智能归类推理
