@@ -21,6 +21,7 @@ import {
   FileCheck2,
   X,
   BookmarkPlus,
+  ClipboardList,
 } from 'lucide-react';
 import {
   AppSettings,
@@ -42,6 +43,7 @@ import { api, ExtractResponse } from '../api';
 import { SpecElementModal } from '../components/SpecElementModal';
 import { DraftPreviewModal } from '../components/DraftPreviewModal';
 import { SaveTemplateModal } from '../components/SaveTemplateModal';
+import { CopyGuideModal } from '../components/CopyGuideModal';
 
 interface WorkspaceProps {
   declarationId: string;
@@ -89,9 +91,10 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   // 高亮定位字段
   const [highlightField, setHighlightField] = useState<string | null>(null);
 
-  // 弹窗状态：规范申报要素 & 草单预览 & HS 速选 & 存为常用模板
+  // 弹窗状态：规范申报要素 & 草单预览 & 照抄底稿 & HS 速选 & 存为常用模板
   const [specModalIndex, setSpecModalIndex] = useState<number | null>(null);
   const [showDraftModal, setShowDraftModal] = useState(false);
+  const [showCopyGuideModal, setShowCopyGuideModal] = useState(false);
   const [showSaveTplModal, setShowSaveTplModal] = useState(false);
   const [hsPickerIndex, setHsPickerIndex] = useState<number | null>(null);
   const [hsPickerQuery, setHsPickerQuery] = useState('');
@@ -300,17 +303,31 @@ export const Workspace: React.FC<WorkspaceProps> = ({
     }
   };
 
-  const handleFileUpload = async (file: File) => {
+  const handleFilesUpload = async (fileList: File[]) => {
+    if (fileList.length === 0) return;
+    if (fileList.length > 6) {
+      onNotify('单次打包上传最多支持 6 份单据文件，请精选主要发票/箱单/提单', 'info');
+      return;
+    }
     setExtracting(true);
     try {
-      const res = await api.extractDocument(file, dec.direction, docType);
+      const res =
+        fileList.length === 1
+          ? await api.extractDocument(fileList[0], dec.direction, docType)
+          : await api.extractDocumentBundle(fileList, dec.direction);
       setLastExtract(res);
-      if (res.attachment) {
+      const addedAtts =
+        res.attachments && res.attachments.length > 0
+          ? res.attachments
+          : res.attachment
+            ? [res.attachment]
+            : [];
+      if (addedAtts.length > 0) {
         setDec((prev) =>
           prev
             ? {
                 ...prev,
-                attachments: [res.attachment!, ...(prev.attachments || [])],
+                attachments: [...addedAtts, ...(prev.attachments || [])],
               }
             : prev
         );
@@ -318,7 +335,13 @@ export const Workspace: React.FC<WorkspaceProps> = ({
       if (res.extraction.notice) {
         onNotify(res.extraction.notice, 'info');
       } else {
-        onNotify(res.extraction.rawSummary || '单据智能提取完成，请核对后点击一键回填', 'success');
+        onNotify(
+          res.extraction.rawSummary ||
+            (fileList.length > 1
+              ? `已完成 ${fileList.length} 份单据「三单合一」提取，请点一键回填`
+              : '单据智能提取完成，请核对后点击一键回填'),
+          'success'
+        );
       }
     } catch (err) {
       onNotify(err instanceof Error ? err.message : '单据上传解析失败', 'error');
@@ -436,9 +459,40 @@ export const Workspace: React.FC<WorkspaceProps> = ({
       };
     });
     onNotify(
-      mode === 'all' ? '已将提取结果回填到报关单并触发实时审单' : '已同步至三单一致性核对表',
+      mode === 'all'
+        ? '已将提取结果回填到报关单并触发实时审单，可点击顶部「单一窗口照抄底稿」逐栏照抄'
+        : '已同步至三单一致性核对表',
       'success'
     );
+
+    // 异步兜底：对于未命中 104 条公司库的商品 HS 编码，自动查 2026 全量 8,972 条税则库补齐法定单位与增值税率
+    if (mode === 'all' && items && items.length > 0) {
+      items.forEach((it, idx) => {
+        const cleanHs = String(it.hsCode || '').replace(/\D/g, '');
+        if (cleanHs.length >= 8 && !hsLibrary.some((h) => h.hsCode === cleanHs)) {
+          void api
+            .lookupTariffByCode(cleanHs)
+            .then((tariff) => {
+              setDec((prev) => {
+                if (!prev || !prev.items[idx]) return prev;
+                const cur = prev.items[idx];
+                if ((cur.hsCode || '').replace(/\D/g, '') !== cleanHs) return prev;
+                const nextItems = [...prev.items];
+                const isWeightUnit = /千克|公斤|克|KG/i.test(tariff.legalUnit1);
+                nextItems[idx] = {
+                  ...cur,
+                  legalUnit1: tariff.legalUnit1 || cur.legalUnit1,
+                  legalQty1: isWeightUnit ? Number(cur.netWeight || cur.qty || 1) : Number(cur.qty || 1),
+                  vatRate: tariff.vatRate,
+                  mfnDutyRate: cur.mfnDutyRate > 0 ? cur.mfnDutyRate : tariff.mfnDutyRate,
+                };
+                return { ...prev, items: nextItems };
+              });
+            })
+            .catch(() => {});
+        }
+      });
+    }
   };
 
   const locateField = (fieldPath?: string) => {
@@ -579,6 +633,14 @@ export const Workspace: React.FC<WorkspaceProps> = ({
             AI 深度复核
           </button>
           <button
+            type="button"
+            onClick={() => setShowCopyGuideModal(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white! bg-[#0f294a] hover:bg-slate-800 rounded-lg shadow-xs"
+            title="按单一窗口录入顺序排列，逐栏一键复制，标清已填/默认/待补"
+          >
+            <ClipboardList className="w-3.5 h-3.5" /> 单一窗口照抄底稿
+          </button>
+          <button
             onClick={() => setShowDraftModal(true)}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg"
           >
@@ -697,23 +759,26 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                     className="w-full px-3 py-2 text-xs font-semibold text-white! bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg inline-flex items-center justify-center gap-1.5"
                   >
                     {extracting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-                    {extracting ? '正在识别单据...' : '选择单据文件（PDF / Excel / 文本 / 图）'}
+                    {extracting ? '正在识图并提取单据...' : '上传单据（可多选发票+箱单+提单）'}
                   </button>
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.csv,.txt"
+                    multiple
+                    accept=".pdf,.png,.jpg,.jpeg,.webp,.bmp,.xlsx,.csv,.txt"
                     className="hidden"
                     onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) void handleFileUpload(f);
+                      const files = Array.from(e.target.files || []);
+                      if (files.length > 0) void handleFilesUpload(files);
                       e.target.value = '';
                     }}
                   />
                   <p className="text-xs text-slate-600 leading-relaxed">
                     {settings?.visionConfigured
-                      ? '已支持文本 PDF、Excel 及单据照片/截图直读。'
-                      : '当前主模型为纯文本模式：推荐传 Excel / 可复制文字的 PDF，或点右上角「粘文字」直接粘贴内容；拍照片直读需管理员在设置补充视觉模型。'}
+                      ? '已就绪视觉大模型：支持多选发票+箱单+提单（照片/扫描PDF/Excel）一次合并填单。'
+                      : settings?.localOcrAvailable
+                        ? '已启用免费本地 OCR + DeepSeek：支持直接多选发票、箱单、提单（拍照图 / 扫描 PDF / 文字 PDF / Excel）一次性三单合一填单。'
+                        : '当前为纯文本模式：支持多选 Excel / 可复制文字 PDF，或切「粘文字」粘贴单据内容。'}
                   </p>
                 </>
               ) : (
@@ -739,13 +804,37 @@ export const Workspace: React.FC<WorkspaceProps> = ({
 
               {lastExtract && (
                 <div className="p-3 rounded-lg bg-blue-50/70 border border-blue-200 space-y-2 text-xs">
-                  <div className="font-semibold text-blue-900 flex items-center justify-between">
+                  <div className="font-semibold text-blue-900 flex items-center justify-between gap-1">
                     <span>提取结果已就绪</span>
-                    <span className="text-xs px-1.5 py-0.5 rounded bg-white text-blue-700 border border-blue-200">
-                      {lastExtract.extraction.mode === 'live_ai' ? 'AI 实测识别' : '演示模式'}
-                    </span>
+                    <div className="flex items-center gap-1">
+                      {lastExtract.extraction.ocrUsed && (
+                        <span className="text-xs px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-medium">
+                          本地OCR
+                        </span>
+                      )}
+                      <span className="text-xs px-1.5 py-0.5 rounded bg-white text-blue-700 border border-blue-200">
+                        {lastExtract.extraction.mode === 'live_ai' ? 'AI 实测识别' : '演示模式'}
+                      </span>
+                    </div>
                   </div>
-                  <p className="text-xs text-slate-700">{lastExtract.extraction.rawSummary}</p>
+                  <p className="text-xs text-slate-700 leading-relaxed">{lastExtract.extraction.rawSummary}</p>
+                  {lastExtract.fileSummaries && lastExtract.fileSummaries.length > 1 && (
+                    <div className="space-y-1 bg-white/80 rounded p-2 border border-blue-100">
+                      <div className="text-xs font-semibold text-slate-700">
+                        已合并 {lastExtract.fileSummaries.length} 份配套单据：
+                      </div>
+                      {lastExtract.fileSummaries.map((fs, i) => (
+                        <div key={i} className="text-xs text-slate-600 truncate">
+                          • {fs.fileName} {fs.ocrUsed ? '(OCR识图)' : ''}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {lastExtract.extraction.missingToConfirm && lastExtract.extraction.missingToConfirm.length > 0 && (
+                    <div className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded px-2 py-1.5">
+                      单据未写明（需确认）：{lastExtract.extraction.missingToConfirm.slice(0, 6).join('、')}
+                    </div>
+                  )}
                   {lastExtract.attachment?.mimeType.startsWith('image/') && (
                     <img
                       src={lastExtract.attachment.url}
@@ -757,7 +846,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                     <button
                       type="button"
                       onClick={() => applyExtraction('all')}
-                      className="flex-1 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md"
+                      className="flex-1 py-1.5 text-xs font-semibold text-white! bg-blue-600 hover:bg-blue-700 rounded-md"
                     >
                       一键回填报关单
                     </button>
@@ -769,6 +858,16 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                       仅填核对表
                     </button>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      applyExtraction('all');
+                      setShowCopyGuideModal(true);
+                    }}
+                    className="w-full py-1.5 text-xs font-semibold text-white! bg-[#0f294a] hover:bg-slate-800 rounded-md inline-flex items-center justify-center gap-1"
+                  >
+                    <ClipboardList className="w-3.5 h-3.5" /> 回填并打开单一窗口照抄底稿
+                  </button>
                 </div>
               )}
 
@@ -1970,6 +2069,22 @@ export const Workspace: React.FC<WorkspaceProps> = ({
         onClose={() => setShowDraftModal(false)}
         onExportExcel={() => void handleExportExcel()}
       />
+
+      {/* 弹窗 3.5：单一窗口逐栏照抄底稿 */}
+      {ruleAudit && taxResult && (
+        <CopyGuideModal
+          open={showCopyGuideModal}
+          declaration={dec}
+          auditReport={ruleAudit}
+          taxResult={taxResult}
+          missingFromAi={lastExtract?.extraction.missingToConfirm}
+          onClose={() => setShowCopyGuideModal(false)}
+          onLocateField={(fp) => locateField(fp)}
+          onOpenDraftPreview={() => setShowDraftModal(true)}
+          onExportExcel={() => void handleExportExcel()}
+          onNotify={onNotify}
+        />
+      )}
 
       {/* 弹窗 4：将当前报关单清洗并存为常用客户模板 */}
       <SaveTemplateModal

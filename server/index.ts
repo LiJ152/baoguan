@@ -36,15 +36,22 @@ import {
   upsertHsEntry,
 } from './db/database.js';
 import { lookupTariffByHsCode, searchTariffCatalog } from './db/tariffCatalog.js';
-import { parseUploadedFile } from './services/parser/fileParser.js';
+import {
+  detectDocTypeFromContent,
+  enrichParsedFileWithLocalOcr,
+  parseUploadedFile,
+} from './services/parser/fileParser.js';
 import {
   exportHsLibraryExcel,
   generateHsImportTemplateExcel,
   parseHsImportFile,
 } from './services/hs/hsExcelService.js';
 import {
+  BundleDocInput,
   deepAuditWithAi,
+  extractBundleWithAi,
   extractDocumentWithAi,
+  hasConfiguredVisionModel,
   suggestHsWithAi,
   testAiConnection,
 } from './services/ai/aiService.js';
@@ -296,18 +303,134 @@ app.post('/api/documents/extract', requireAuth, upload.single('file'), async (re
 
     recordUploadOwner(req.file.filename, req.authUser!.id);
 
-    const parsed = await parseUploadedFile(req.file.path, originalName, req.file.mimetype);
     const settings = getSettings();
+    const hasVision = hasConfiguredVisionModel(settings.ai);
+    const rawParsed = await parseUploadedFile(req.file.path, originalName, req.file.mimetype);
+    const parsed = await enrichParsedFileWithLocalOcr(rawParsed, req.file.path, hasVision);
     const extraction = await extractDocumentWithAi(settings.ai, parsed, direction, docType);
     recordAiUsage(req.authUser!.id, 'document_extract', extraction.mode);
 
     res.json({
       attachment,
+      attachments: [attachment],
+      fileSummaries: [
+        {
+          fileName: originalName,
+          docType,
+          kind: parsed.kind,
+          ocrUsed: Boolean(parsed.ocrUsed),
+          ocrPages: parsed.ocrPages || 0,
+          textLength: parsed.extractedText.length,
+        },
+      ],
       parsedPreview: parsed.extractedText.slice(0, 3000),
       extraction,
     });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : '单据解析失败' });
+  }
+});
+
+// 三单合一（商业发票 + 装箱单 + 提运单 + 合同）一次性打包上传合并识单
+app.post('/api/documents/extract-bundle', requireAuth, upload.array('files', 6), async (req, res) => {
+  if (!enforceAiQuota(req, res)) return;
+  try {
+    const files = (req.files as Express.Multer.File[] | undefined) || [];
+    if (files.length === 0) {
+      return res.status(400).json({ error: '请至少选择 1 份单据文件（支持发票、箱单、提单多选一起上传）' });
+    }
+    const direction: DeclarationDirection = req.body.direction === 'export' ? 'export' : 'import';
+    let explicitDocTypes: string[] = [];
+    if (typeof req.body.docTypes === 'string' && req.body.docTypes.trim()) {
+      try {
+        const parsedTypes = JSON.parse(req.body.docTypes);
+        if (Array.isArray(parsedTypes)) explicitDocTypes = parsedTypes.map(String);
+      } catch {
+        explicitDocTypes = req.body.docTypes.split(',').map((s: string) => s.trim());
+      }
+    }
+
+    const settings = getSettings();
+    const hasVision = hasConfiguredVisionModel(settings.ai);
+    const attachments: UploadedAttachment[] = [];
+    const bundleDocs: BundleDocInput[] = [];
+    const fileSummaries: Array<{
+      fileName: string;
+      docType: UploadedAttachment['docType'];
+      kind: string;
+      ocrUsed: boolean;
+      ocrPages: number;
+      textLength: number;
+    }> = [];
+
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      const originalName = decodeOriginalName(f.originalname);
+      recordUploadOwner(f.filename, req.authUser!.id);
+
+      const rawParsed = await parseUploadedFile(f.path, originalName, f.mimetype);
+      const parsed = await enrichParsedFileWithLocalOcr(rawParsed, f.path, hasVision);
+
+      const explicit = explicitDocTypes[i] as UploadedAttachment['docType'] | undefined;
+      const validExplicit =
+        explicit && ['invoice', 'packing_list', 'bill_of_lading', 'contract', 'other'].includes(explicit)
+          ? explicit
+          : undefined;
+      const resolvedDocType =
+        validExplicit || detectDocTypeFromContent(originalName, parsed.extractedText, i === 0 ? 'invoice' : 'other');
+
+      const attachment: UploadedAttachment = {
+        id: `att-${crypto.randomUUID().slice(0, 8)}`,
+        fileName: originalName,
+        storedName: f.filename,
+        mimeType: f.mimetype,
+        size: f.size,
+        docType: resolvedDocType,
+        uploadedAt: new Date().toISOString(),
+        url: `/uploads/${f.filename}`,
+      };
+      attachments.push(attachment);
+      bundleDocs.push({
+        fileName: originalName,
+        docType: resolvedDocType,
+        parsed,
+      });
+      fileSummaries.push({
+        fileName: originalName,
+        docType: resolvedDocType,
+        kind: parsed.kind,
+        ocrUsed: Boolean(parsed.ocrUsed),
+        ocrPages: parsed.ocrPages || 0,
+        textLength: parsed.extractedText.length,
+      });
+    }
+
+    // 检查是否至少有一份文件成功提取出内容（或具备视觉模型直读单图）
+    const readableCount = bundleDocs.filter(
+      (d) => d.parsed.extractedText.trim().length >= 10 || (hasVision && d.parsed.base64Data)
+    ).length;
+    if (readableCount === 0) {
+      const firstErr = bundleDocs.find((d) => d.parsed.ocrError)?.parsed.ocrError;
+      return res.status(400).json({
+        error: `上传的 ${files.length} 份文件均未识别出有效单据文字${firstErr ? `（${firstErr}）` : ''}，请确认图片清晰度或改用文字版 PDF / Excel。`,
+      });
+    }
+
+    const extraction = await extractBundleWithAi(settings.ai, bundleDocs, direction);
+    recordAiUsage(req.authUser!.id, 'document_extract_bundle', extraction.mode);
+
+    res.json({
+      attachment: attachments[0],
+      attachments,
+      fileSummaries,
+      parsedPreview: bundleDocs
+        .map((d) => `[${d.fileName}]\n${d.parsed.extractedText.slice(0, 900)}`)
+        .join('\n\n')
+        .slice(0, 4000),
+      extraction,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : '三单合一解析失败' });
   }
 });
 

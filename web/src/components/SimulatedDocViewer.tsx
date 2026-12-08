@@ -1,6 +1,7 @@
 ﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FileText, Package, Ship, Cpu, Copy, Check, ArrowUpRight, Compass } from 'lucide-react';
 import { SimulatedDocument } from '@shared/types/training.js';
+import { copyTextReliable } from '../utils/clipboard';
 import { matchDocumentTarget } from '@shared/training/docFieldMatcher.js';
 
 interface SimulatedDocViewerProps {
@@ -88,9 +89,12 @@ export const SimulatedDocViewer: React.FC<SimulatedDocViewerProps> = ({
   };
 
   const copyValue = (key: string, val: string) => {
-    void navigator.clipboard?.writeText(val);
-    setCopiedKey(key);
-    window.setTimeout(() => setCopiedKey((c) => (c === key ? null : c)), 1400);
+    void copyTextReliable(val).then((ok) => {
+      if (ok) {
+        setCopiedKey(key);
+        window.setTimeout(() => setCopiedKey((c) => (c === key ? null : c)), 1400);
+      }
+    });
   };
 
   const renderQuickFillBtn = (rawValue?: string, darkBg = false) => {

@@ -156,8 +156,10 @@ export const Settings: React.FC<SettingsProps> = ({ currentUser, onSettingsUpdat
               <div className="text-xs text-slate-600">单据识别支持范围</div>
               <div className="font-semibold text-slate-900 mt-0.5">
                 {settings.visionConfigured
-                  ? '支持文字 / Excel / PDF 与照片直读'
-                  : '支持粘文字 / Excel / 文本 PDF'}
+                  ? '支持文字 / Excel / PDF 与照片直读（视觉大模型）'
+                  : settings.localOcrAvailable
+                    ? '支持拍照图片 / 扫描 PDF / 文字 PDF / Excel / 粘文字（免费本地 OCR + DeepSeek）'
+                    : '支持粘文字 / Excel / 文本 PDF'}
               </div>
             </div>
           </div>

@@ -31,6 +31,106 @@ export interface AiExtractionResult {
   items: Partial<DeclarationItem>[];
   crossCheck?: CrossCheckData;
   rawSummary: string;
+  ocrUsed?: boolean;
+  missingToConfirm?: string[];
+}
+
+export interface BundleDocInput {
+  fileName: string;
+  docType: 'invoice' | 'packing_list' | 'bill_of_lading' | 'contract' | 'other';
+  parsed: ParsedFileContent;
+}
+
+export function hasConfiguredVisionModel(ai: AiSettings): boolean {
+  if (!ai.apiKey?.trim() && !ai.visionApiKey?.trim()) return false;
+  if (ai.provider === 'gemini' && ai.apiKey?.trim()) return true;
+  if (ai.visionModel?.trim() && (ai.visionApiKey?.trim() || ai.apiKey?.trim())) return true;
+  const lower = (ai.model || '').toLowerCase();
+  const urlLower = (ai.baseUrl || '').toLowerCase();
+  if (urlLower.includes('api.deepseek.com') || /deepseek-chat|deepseek-reasoner|deepseek-r1|deepseek-v3/i.test(lower)) {
+    return false;
+  }
+  return /(vl|vision|gpt-4o|gpt-4\.1|claude-3|claude-4|gemini|glm-4v|doubao.*vision)/i.test(lower);
+}
+
+function postProcessExtractedHeader(
+  rawHeader: Partial<Declaration> | undefined,
+  items: Partial<DeclarationItem>[],
+  direction: DeclarationDirection,
+  rawText: string
+): Partial<Declaration> {
+  const headerPatch: Partial<Declaration> = { ...(rawHeader || {}) };
+  if (headerPatch.packageType) {
+    headerPatch.packageType = normalizePackageType(headerPatch.packageType);
+  }
+  // 出口方向双保险纠偏：防止模型把「运抵国」错填成中国，或把「指运港」错填成中国装运港
+  if (direction === 'export') {
+    const podMatch = rawText.match(
+      /(?:Port\s+of\s+(?:Discharge|Destination)|Destination\s+Port|POD|目的港|指运港)[\s:：]+([^\r\n]+)/i
+    );
+    const extractedPod = podMatch?.[1]?.trim() || '';
+    const isChinaCountry = (val?: string) => /^(中国|中国大陆|china|prc)$/i.test((val || '').trim());
+    const looksLikeChinaPort = (val?: string) =>
+      /\bCHINA\b|中国|SHENZHEN|SHANGHAI|NINGBO|QINGDAO|TIANJIN|XIAMEN|GUANGZHOU|YANTIAN|SHEKOU|深圳|上海|宁波|青岛|天津|厦门|广州|盐田/i.test(
+        val || ''
+      );
+
+    if (
+      extractedPod &&
+      (!headerPatch.portOfLoadingOrDest?.trim() || looksLikeChinaPort(headerPatch.portOfLoadingOrDest))
+    ) {
+      headerPatch.portOfLoadingOrDest = extractedPod;
+    }
+
+    const firstItemDest = items[0]?.destinationCountry?.trim() || '';
+    if (isChinaCountry(headerPatch.originOrDestCountry) || !headerPatch.originOrDestCountry?.trim()) {
+      if (headerPatch.tradeCountry && !isChinaCountry(headerPatch.tradeCountry)) {
+        headerPatch.originOrDestCountry = headerPatch.tradeCountry;
+      } else if (firstItemDest && !isChinaCountry(firstItemDest)) {
+        headerPatch.originOrDestCountry = firstItemDest;
+      } else if (extractedPod) {
+        const countryMap: Array<[RegExp, string]> = [
+          [/SWEDEN/i, '瑞典'],
+          [/GERMANY/i, '德国'],
+          [/USA|UNITED STATES|LOS ANGELES|NEW YORK|LONG BEACH/i, '美国'],
+          [/JAPAN|TOKYO|OSAKA|YOKOHAMA/i, '日本'],
+          [/UK|UNITED KINGDOM|LONDON|FELIXSTOWE/i, '英国'],
+          [/FRANCE|LE HAVRE|MARSEILLE/i, '法国'],
+          [/NETHERLANDS|ROTTERDAM/i, '荷兰'],
+          [/ITALY|GENOA/i, '意大利'],
+          [/AUSTRALIA|SYDNEY|MELBOURNE/i, '澳大利亚'],
+          [/SINGAPORE/i, '新加坡'],
+          [/KOREA|BUSAN|INCHEON/i, '韩国'],
+          [/VIETNAM|HO CHI MINH|HAIPHONG/i, '越南'],
+          [/THAILAND|BANGKOK|LAEM CHABANG/i, '泰国'],
+          [/MALAYSIA|PORT KLANG/i, '马来西亚'],
+          [/MEXICO/i, '墨西哥'],
+          [/CANADA|VANCOUVER/i, '加拿大'],
+        ];
+        const hit = countryMap.find(([re]) =>
+          re.test(`${extractedPod} ${headerPatch.overseasConsignor || ''}`)
+        );
+        headerPatch.originOrDestCountry = hit ? hit[1] : '';
+      } else {
+        headerPatch.originOrDestCountry = '';
+      }
+    }
+    if (
+      isChinaCountry(headerPatch.tradeCountry) &&
+      headerPatch.originOrDestCountry &&
+      !isChinaCountry(headerPatch.originOrDestCountry)
+    ) {
+      headerPatch.tradeCountry = headerPatch.originOrDestCountry;
+    }
+  }
+  // 双保险：若原单据文本中出现 18 位统一社会信用代码但模型漏提，自动正则补齐
+  if (!headerPatch.domesticCreditCode?.trim() && rawText) {
+    const creditMatch = rawText.match(/\b(9[123]\d{6}[0-9A-HJ-NPQRTUWXY]{10})\b/i);
+    if (creditMatch) {
+      headerPatch.domesticCreditCode = creditMatch[1].toUpperCase();
+    }
+  }
+  return headerPatch;
 }
 
 function extractJsonBlock<T>(rawText: string): T {
@@ -250,8 +350,10 @@ export async function extractDocumentWithAi(
     };
   }
 
-  // 真实在线 AI 解析：判断图片或纯扫描 PDF 是否需要视觉辅助模型
-  const needsVision = parsed.kind === 'image' || (parsed.kind === 'pdf' && Boolean(parsed.isScannedPdf));
+  // 真实在线 AI 解析：优先检查是否已由免费本地 OCR 提取出文字；若未提取且需要看图，再检查视觉模型
+  const needsVision =
+    (parsed.kind === 'image' || (parsed.kind === 'pdf' && Boolean(parsed.isScannedPdf))) &&
+    !(parsed.ocrUsed && parsed.extractedText.trim().length >= 10);
   let activeAi: AiSettings = ai;
   if (needsVision) {
     const hasDedicatedVision = Boolean(
@@ -277,12 +379,12 @@ export async function extractDocumentWithAi(
 
     if (parsed.kind === 'pdf' && parsed.isScannedPdf && activeAi.provider !== 'gemini') {
       throw new Error(
-        '这份 PDF 是纯图片扫描件（里面没有可复制文字）。当前接入的纯文本模型无法直读扫描件，你可以：① 改用左侧「粘贴文字」把单据内容粘进来直接识别；② 或由管理员在「系统与 AI 密钥配置」里补充一个支持看图的视觉辅助模型（如 Gemini / 通义千问 VL / 豆包视觉）。'
+        `这份 PDF 是纯图片扫描件（${parsed.ocrError ? `本地 OCR 识别失败：${parsed.ocrError}` : '未能提取出足够文字'}）。你可以：① 换一份更清晰的扫描件或截图重试；② 改用左侧「粘文字」粘贴单据文本；③ 或由管理员在设置中补充视觉大模型。`
       );
     }
     if (parsed.kind === 'image' && isLikelyTextOnly) {
       throw new Error(
-        `当前主模型（${activeAi.model || 'DeepSeek'}）是纯文本大模型，不支持直接看图片。你可以：① 把发票/箱单里的英文文字复制到左侧「粘贴文字」里一键识别，或直接上传 Excel / 可选文字的 PDF；② 如需经常拍照片识单，由管理员在「系统与 AI 密钥配置」里选填一个视觉辅助模型（如通义千问 VL / 豆包视觉 / Gemini）即可自动看图。`
+        `图片未能通过本地 OCR 提取出清晰文字（${parsed.ocrError || '图片模糊或无文字'}），且当前主模型（${activeAi.model || 'DeepSeek'}）为纯文本大模型。建议换清晰原图重试，或使用左侧「粘贴文字」模式。`
       );
     }
   }
@@ -370,16 +472,18 @@ ${directionRules}
   }
 }`;
 
-  const userText =
-    parsed.kind === 'image' || (parsed.kind === 'pdf' && activeAi.provider === 'gemini')
-      ? `单据文件名：${parsed.fileName}，标注单据类型：${docType}，业务方向：${direction === 'import' ? '进口' : '出口'}。请结合附件图像/PDF 内容提取全部报关要素。${parsed.extractedText ? `\n附带文本层参考：\n${parsed.extractedText.slice(0, 6000)}` : ''}`
-      : `单据文件名：${parsed.fileName}，标注单据类型：${docType}，业务方向：${direction === 'import' ? '进口' : '出口'}。\n\n单据文本内容如下：\n${parsed.extractedText}`;
+  const useInlineVision =
+    Boolean(parsed.base64Data) &&
+    !parsed.ocrUsed &&
+    (parsed.kind === 'image' || (parsed.kind === 'pdf' && activeAi.provider === 'gemini'));
 
-  const inlineFile =
-    parsed.base64Data &&
-    (parsed.kind === 'image' || (parsed.kind === 'pdf' && activeAi.provider === 'gemini'))
-      ? { mimeType: parsed.mimeType, base64Data: parsed.base64Data }
-      : undefined;
+  const userText = useInlineVision
+    ? `单据文件名：${parsed.fileName}，标注单据类型：${docType}，业务方向：${direction === 'import' ? '进口' : '出口'}。请结合附件图像/PDF 内容提取全部报关要素。${parsed.extractedText ? `\n附带文本层参考：\n${parsed.extractedText.slice(0, 6000)}` : ''}`
+    : `单据文件名：${parsed.fileName}，标注单据类型：${docType}，业务方向：${direction === 'import' ? '进口' : '出口'}${parsed.ocrUsed ? `（已通过本地 OCR 识图提取，共 ${parsed.ocrPages || 1} 页，竖线「|」表示同行的左右列分隔）` : ''}。\n\n单据文本内容如下：\n${parsed.extractedText}`;
+
+  const inlineFile = useInlineVision
+    ? { mimeType: parsed.mimeType, base64Data: parsed.base64Data! }
+    : undefined;
 
   const rawText = await callConfiguredLlm(activeAi, { systemPrompt, userText, inlineFile });
   const parsedJson = extractJsonBlock<{
@@ -396,79 +500,194 @@ ${directionRules}
         ? 'billOfLading'
         : 'invoice';
 
-  const headerPatch: Partial<Declaration> = { ...(parsedJson.header || {}) };
-  if (headerPatch.packageType) {
-    headerPatch.packageType = normalizePackageType(headerPatch.packageType);
-  }
-  // 出口方向双保险纠偏：防止模型把「运抵国」错填成中国，或把「指运港」错填成中国装运港
-  if (direction === 'export') {
-    const rawText = parsed.extractedText || '';
-    const podMatch = rawText.match(
-      /(?:Port\s+of\s+(?:Discharge|Destination)|Destination\s+Port|POD|目的港|指运港)[\s:：]+([^\r\n]+)/i
-    );
-    const extractedPod = podMatch?.[1]?.trim() || '';
-    const isChinaCountry = (val?: string) => /^(中国|中国大陆|china|prc)$/i.test((val || '').trim());
-    const looksLikeChinaPort = (val?: string) =>
-      /\bCHINA\b|中国|SHENZHEN|SHANGHAI|NINGBO|QINGDAO|TIANJIN|XIAMEN|GUANGZHOU|YANTIAN|SHEKOU|深圳|上海|宁波|青岛|天津|厦门|广州|盐田/i.test(
-        val || ''
-      );
+  const items = parsedJson.items || [];
+  const headerPatch = postProcessExtractedHeader(
+    parsedJson.header,
+    items,
+    direction,
+    parsed.extractedText || ''
+  );
 
-    if (
-      extractedPod &&
-      (!headerPatch.portOfLoadingOrDest?.trim() || looksLikeChinaPort(headerPatch.portOfLoadingOrDest))
-    ) {
-      headerPatch.portOfLoadingOrDest = extractedPod;
-    }
-
-    const firstItemDest = (parsedJson.items || [])[0]?.destinationCountry?.trim() || '';
-    if (isChinaCountry(headerPatch.originOrDestCountry) || !headerPatch.originOrDestCountry?.trim()) {
-      if (headerPatch.tradeCountry && !isChinaCountry(headerPatch.tradeCountry)) {
-        headerPatch.originOrDestCountry = headerPatch.tradeCountry;
-      } else if (firstItemDest && !isChinaCountry(firstItemDest)) {
-        headerPatch.originOrDestCountry = firstItemDest;
-      } else if (extractedPod) {
-        const countryMap: Array<[RegExp, string]> = [
-          [/SWEDEN/i, '瑞典'],
-          [/GERMANY/i, '德国'],
-          [/USA|UNITED STATES|LOS ANGELES|NEW YORK|LONG BEACH/i, '美国'],
-          [/JAPAN|TOKYO|OSAKA|YOKOHAMA/i, '日本'],
-          [/UK|UNITED KINGDOM|LONDON|FELIXSTOWE/i, '英国'],
-          [/FRANCE|LE HAVRE|MARSEILLE/i, '法国'],
-          [/NETHERLANDS|ROTTERDAM/i, '荷兰'],
-          [/ITALY|GENOA/i, '意大利'],
-          [/AUSTRALIA|SYDNEY|MELBOURNE/i, '澳大利亚'],
-          [/SINGAPORE/i, '新加坡'],
-          [/KOREA|BUSAN|INCHEON/i, '韩国'],
-          [/VIETNAM|HO CHI MINH|HAIPHONG/i, '越南'],
-          [/THAILAND|BANGKOK|LAEM CHABANG/i, '泰国'],
-          [/MALAYSIA|PORT KLANG/i, '马来西亚'],
-          [/MEXICO/i, '墨西哥'],
-          [/CANADA|VANCOUVER/i, '加拿大'],
-        ];
-        const hit = countryMap.find(([re]) => re.test(`${extractedPod} ${headerPatch.overseasConsignor || ''}`));
-        headerPatch.originOrDestCountry = hit ? hit[1] : '';
-      } else {
-        headerPatch.originOrDestCountry = '';
-      }
-    }
-    if (isChinaCountry(headerPatch.tradeCountry) && headerPatch.originOrDestCountry && !isChinaCountry(headerPatch.originOrDestCountry)) {
-      headerPatch.tradeCountry = headerPatch.originOrDestCountry;
-    }
-  }
-  // 双保险：若原单据文本中出现 18 位统一社会信用代码但模型漏提，自动正则补齐
-  if (!headerPatch.domesticCreditCode?.trim() && parsed.extractedText) {
-    const creditMatch = parsed.extractedText.match(/\b(9[123]\d{6}[0-9A-HJ-NPQRTUWXY]{10})\b/i);
-    if (creditMatch) {
-      headerPatch.domesticCreditCode = creditMatch[1].toUpperCase();
-    }
-  }
-
+  const ocrTag = parsed.ocrUsed ? '（免费本地 OCR 识图 + DeepSeek 提取）' : '';
   return {
     mode: 'live_ai',
     headerPatch,
-    items: parsedJson.items || [],
+    items,
     crossCheck: parsedJson.docSnapshot ? { [ccKey]: parsedJson.docSnapshot } : undefined,
-    rawSummary: parsedJson.summary || `已完成「${parsed.fileName}」智能解析`,
+    rawSummary: `${parsedJson.summary || `已完成「${parsed.fileName}」智能解析`}${ocrTag}`,
+    ocrUsed: Boolean(parsed.ocrUsed),
+  };
+}
+
+/**
+ * 三单合一（商业发票 + 装箱单 + 提运单 + 合同）一次性打包合并识单：
+ * 1 次 AI 调用同时综合多份单据，避免单文件逐个回填时互相覆盖字段，并自动产出三单交叉核对快照。
+ */
+export async function extractBundleWithAi(
+  ai: AiSettings,
+  docs: BundleDocInput[],
+  direction: DeclarationDirection
+): Promise<AiExtractionResult> {
+  if (docs.length === 0) {
+    throw new Error('请至少上传 1 份单据文件');
+  }
+  if (docs.length === 1) {
+    return extractDocumentWithAi(ai, docs[0].parsed, direction, docs[0].docType);
+  }
+
+  const combinedText = docs
+    .map((d, i) => {
+      const roleLabel =
+        d.docType === 'invoice'
+          ? '商业发票 (Invoice)'
+          : d.docType === 'packing_list'
+            ? '装箱单 (Packing List)'
+            : d.docType === 'bill_of_lading'
+              ? '提运单 (B/L / AWB)'
+              : d.docType === 'contract'
+                ? '外贸合同 (Contract)'
+                : '随附单据';
+      const ocrMark = d.parsed.ocrUsed ? ` [本地OCR识图 ${d.parsed.ocrPages || 1}页]` : '';
+      return `====== 单据 ${i + 1}：${roleLabel} | 文件名：${d.fileName}${ocrMark} ======\n${(d.parsed.extractedText || '').slice(0, 9000)}`;
+    })
+    .join('\n\n');
+
+  const anyOcrUsed = docs.some((d) => d.parsed.ocrUsed);
+
+  if (!ai.apiKey?.trim()) {
+    return extractDocumentWithAi(
+      ai,
+      {
+        fileName: docs.map((d) => d.fileName).join(' + '),
+        mimeType: 'text/plain',
+        kind: 'text',
+        extractedText: combinedText.slice(0, 24000),
+        ocrUsed: anyOcrUsed,
+      },
+      direction,
+      'invoice'
+    );
+  }
+
+  const isExport = direction === 'export';
+  const directionRules = isExport
+    ? `【出口报关单方向铁律】：
+- domesticConsignee = 境内发货人（中国卖方 Shipper）；overseasConsignor = 境外收货人（国外买方 Consignee）；
+- tradeCountry / originOrDestCountry = 境外运抵国中文名（绝非中国）；
+- portOfLoadingOrDest = 境外指运港（Port of Discharge，绝非中国装运港）；
+- items[].originCountry = 中国；items[].destinationCountry = 境外运抵国。`
+    : `【进口报关单方向铁律】：
+- domesticConsignee = 境内收货人（中国买方 Consignee）；overseasConsignor = 境外发货人（国外卖方 Shipper）；
+- tradeCountry / originOrDestCountry = 境外启运国/贸易国中文名；
+- portOfLoadingOrDest = 境外装货港（Port of Loading）；
+- items[].originCountry = 境外原产国；items[].destinationCountry = 中国。`;
+
+  const systemPrompt = `你是一名拥有 15 年经验的中国资深报关员与审单主管。
+用户一次性上传了一整套《中华人民共和国海关${isExport ? '出口' : '进口'}货物报关单》配套原始单据（可能同时包含商业发票、装箱单、提运单、合同）。
+请执行【三单合一合并提取】与【三单交叉核对快照提取】，严格仅返回一个合法 JSON 对象：
+1. 字段优先级与互补合并：
+   - 金额、单价、总价、币制、成交方式、品名规格 → 以【商业发票】为准；
+   - 件数、包装种类、总毛重、总净重、分项商品净重 → 以【装箱单】为准；
+   - 提运单号、船名航次、集装箱号、装货港、目的港 → 以【提运单】为准；
+   - 境内外企业名称、18位统一社会信用代码、合同号 → 综合全部单据补齐最完整版本。
+2. 严禁编造任何单据中未出现的数据；看不清或单据缺失的栏位留空 "" 或 0，并把需要人工补充确认的关键栏位名称列入 "missingToConfirm" 数组。
+3. 请分别提取每类单据各自写明的数字填入 "crossCheck"（invoice / packingList / billOfLading），如果发票与箱单/提单的件数、重量或金额打架，务必如实分别填入以便系统标红预警！
+4. items[].specModel 尽量按海关规范格式「品牌类型|出口享惠情况|其余要素」用半角「|」拼装。
+${directionRules}
+
+返回 JSON 结构：
+{
+  "summary": "一句话总结本次合并识别了几份单据、关键结果与发现的差异",
+  "missingToConfirm": ["原始单据未写明、需人工确认的栏位名列表"],
+  "header": {
+    "domesticConsignee": "",
+    "domesticCreditCode": "",
+    "overseasConsignor": "",
+    "blNo": "",
+    "contractNo": "",
+    "vesselName": "",
+    "transportMode": "水路运输|航空运输|公路运输|铁路运输",
+    "tradeCountry": "",
+    "originOrDestCountry": "",
+    "portOfLoadingOrDest": "",
+    "incoterm": "CIF|FOB|CFR|EXW|DDP|DAP|FCA",
+    "currency": "USD",
+    "packages": 0,
+    "packageType": "纸制或纤维板制盒/箱|天然木箱|胶合板/再生木箱|天然木托盘|塑料袋/编织袋|桶装|散装|裸装|其他包装",
+    "grossWeight": 0,
+    "netWeight": 0,
+    "freight": 0,
+    "insurance": 0,
+    "containerNo": "",
+    "marksAndRemarks": ""
+  },
+  "items": [
+    {
+      "hsCode": "",
+      "name": "中文品名",
+      "enName": "英文品名",
+      "specModel": "品牌类型|出口享惠情况|其余要素",
+      "qty": 0,
+      "unit": "台|个|件|千克|套",
+      "legalQty1": 0,
+      "legalUnit1": "千克",
+      "unitPrice": 0,
+      "totalPrice": 0,
+      "currency": "USD",
+      "netWeight": 0,
+      "originCountry": "",
+      "destinationCountry": "",
+      "aiConfidence": 0.9
+    }
+  ],
+  "crossCheck": {
+    "invoice": { "blNo": "", "packages": 0, "grossWeight": 0, "netWeight": 0, "totalAmount": 0, "currency": "" },
+    "packingList": { "blNo": "", "packages": 0, "grossWeight": 0, "netWeight": 0, "totalAmount": 0, "currency": "" },
+    "billOfLading": { "blNo": "", "packages": 0, "grossWeight": 0, "netWeight": 0, "totalAmount": 0, "currency": "" }
+  }
+}`;
+
+  const rawText = await callConfiguredLlm(ai, {
+    systemPrompt,
+    userText: `共上传 ${docs.length} 份配套单据，业务方向：${isExport ? '出口' : '进口'}。请合并提取完整报关单数据与三单核对快照：\n\n${combinedText.slice(0, 26000)}`,
+  });
+
+  const parsedJson = extractJsonBlock<{
+    summary?: string;
+    missingToConfirm?: string[];
+    header?: Partial<Declaration>;
+    items?: Partial<DeclarationItem>[];
+    crossCheck?: CrossCheckData;
+  }>(rawText);
+
+  const items = parsedJson.items || [];
+  const headerPatch = postProcessExtractedHeader(
+    parsedJson.header,
+    items,
+    direction,
+    combinedText
+  );
+
+  // 清洗 crossCheck 中全为空对象的快照
+  const cleanCrossCheck: CrossCheckData = {};
+  for (const key of ['invoice', 'packingList', 'billOfLading'] as const) {
+    const snap = parsedJson.crossCheck?.[key];
+    if (snap && (snap.blNo || snap.packages || snap.grossWeight || snap.netWeight || snap.totalAmount)) {
+      cleanCrossCheck[key] = snap;
+    }
+  }
+
+  const ocrTag = anyOcrUsed ? '（含本地 OCR 识图 + DeepSeek 三单合一提取）' : '（DeepSeek 三单合一提取）';
+  return {
+    mode: 'live_ai',
+    headerPatch,
+    items,
+    crossCheck: Object.keys(cleanCrossCheck).length > 0 ? cleanCrossCheck : undefined,
+    rawSummary: `${parsedJson.summary || `已完成 ${docs.length} 份配套单据合并解析`}${ocrTag}`,
+    ocrUsed: anyOcrUsed,
+    missingToConfirm: Array.isArray(parsedJson.missingToConfirm)
+      ? parsedJson.missingToConfirm.map((s) => String(s).trim()).filter(Boolean)
+      : undefined,
   };
 }
 

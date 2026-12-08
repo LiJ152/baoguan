@@ -18,6 +18,7 @@ import {
   getTrainingOverview,
   listMistakes,
 } from './database.js';
+import { isLocalOcrAvailable } from '../services/parser/localOcr.js';
 
 const AVATAR_COLORS = [
   '#1d4ed8',
@@ -509,6 +510,7 @@ export function getSettingsForUser(user: PublicUser): AppSettings {
   };
   const aiConfigured = Boolean(full.ai.apiKey?.trim());
   const visionConfigured = isVisionReady(full.ai);
+  const localOcrAvailable = isLocalOcrAvailable();
   const usedToday = getUserDailyAiUsage(user.id);
   const dailyLimit = getEffectiveAiDailyLimit(user, policy);
 
@@ -517,6 +519,7 @@ export function getSettingsForUser(user: PublicUser): AppSettings {
       ...full,
       aiConfigured,
       visionConfigured,
+      localOcrAvailable,
       aiManagedByAdmin: false,
       myAiUsageToday: usedToday,
       myAiDailyLimit: -1,
@@ -532,6 +535,7 @@ export function getSettingsForUser(user: PublicUser): AppSettings {
     },
     aiConfigured: aiConfigured && policy.shareAiWithLearners,
     visionConfigured: visionConfigured && policy.shareAiWithLearners,
+    localOcrAvailable,
     aiManagedByAdmin: true,
     myAiUsageToday: usedToday,
     myAiDailyLimit: policy.shareAiWithLearners ? dailyLimit : 0,

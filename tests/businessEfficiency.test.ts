@@ -25,6 +25,7 @@ import {
   lookupTariffByHsCode,
   searchTariffCatalog,
 } from '../server/db/tariffCatalog.js';
+import { detectDocTypeFromContent } from '../server/services/parser/fileParser.js';
 
 describe('HS 编码批量导入导出 & 常用客户模板复单专项单测', () => {
   const suffix = Date.now().toString(36).slice(-5);
@@ -285,5 +286,12 @@ describe('HS 编码批量导入导出 & 常用客户模板复单专项单测', (
     expect(uavPhoto?.name).toContain('航拍无人机');
     expect(uavOther?.name).toContain('其他');
     expect(uavPhoto?.name).not.toBe(uavOther?.name);
+  });
+
+  it('三单合一自动角色识别能准确分辨商业发票、装箱单、提运单与合同', () => {
+    expect(detectDocTypeFromContent('INV_2026.png', 'COMMERCIAL INVOICE Total Amount USD 8500')).toBe('invoice');
+    expect(detectDocTypeFromContent('PL_01.pdf', 'PACKING LIST Gross Weight 680 KGS Net Weight 600 KGS')).toBe('packing_list');
+    expect(detectDocTypeFromContent('scan_03.jpg', 'BILL OF LADING Vessel COSCO ARIES B/L No HLCU12345')).toBe('bill_of_lading');
+    expect(detectDocTypeFromContent('doc.pdf', 'SALES CONTRACT 购销合同 SC-2026-01')).toBe('contract');
   });
 });

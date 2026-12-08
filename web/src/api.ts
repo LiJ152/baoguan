@@ -58,8 +58,19 @@ export interface AiHsSuggestion {
   riskWarning: string;
 }
 
+export interface ExtractFileSummary {
+  fileName: string;
+  docType: UploadedAttachment['docType'];
+  kind: string;
+  ocrUsed: boolean;
+  ocrPages: number;
+  textLength: number;
+}
+
 export interface ExtractResponse {
   attachment?: UploadedAttachment;
+  attachments?: UploadedAttachment[];
+  fileSummaries?: ExtractFileSummary[];
   parsedPreview: string;
   extraction: {
     mode: 'live_ai' | 'demo_fallback';
@@ -68,6 +79,8 @@ export interface ExtractResponse {
     items: Partial<Declaration['items'][number]>[];
     crossCheck?: Declaration['crossCheck'];
     rawSummary: string;
+    ocrUsed?: boolean;
+    missingToConfirm?: string[];
   };
 }
 
@@ -317,6 +330,23 @@ export const api = {
     fd.append('direction', direction);
     fd.append('docType', docType);
     return request<ExtractResponse>('/api/documents/extract', {
+      method: 'POST',
+      body: fd,
+    });
+  },
+
+  async extractDocumentBundle(
+    files: File[],
+    direction: DeclarationDirection,
+    docTypes?: string[]
+  ): Promise<ExtractResponse> {
+    const fd = new FormData();
+    files.forEach((f) => fd.append('files', f));
+    fd.append('direction', direction);
+    if (docTypes && docTypes.length > 0) {
+      fd.append('docTypes', JSON.stringify(docTypes));
+    }
+    return request<ExtractResponse>('/api/documents/extract-bundle', {
       method: 'POST',
       body: fd,
     });

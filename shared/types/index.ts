@@ -338,6 +338,7 @@ export interface AppSettings {
   // 运行时只读元信息（前端用于展示，不泄露真实 API Key）
   aiConfigured?: boolean;
   visionConfigured?: boolean;
+  localOcrAvailable?: boolean;
   aiManagedByAdmin?: boolean;
   myAiUsageToday?: number;
   myAiDailyLimit?: number;

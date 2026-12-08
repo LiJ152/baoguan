@@ -11,6 +11,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { CRISIS_SCENARIOS } from '@shared/training/learningLibrary.js';
+import { copyTextReliable } from '../utils/clipboard';
 
 interface CrisisDrillLabProps {
   onBackToMap: () => void;
@@ -32,10 +33,15 @@ export const CrisisDrillLab: React.FC<CrisisDrillLabProps> = ({ onBackToMap, onN
   }).length;
 
   const copyScript = (id: string, text: string) => {
-    void navigator.clipboard?.writeText(text);
-    setCopiedId(id);
-    onNotify('已复制专业沟通话术，可直接粘贴发给客户或货代', 'success');
-    window.setTimeout(() => setCopiedId((c) => (c === id ? null : c)), 1800);
+    void copyTextReliable(text).then((ok) => {
+      if (ok) {
+        setCopiedId(id);
+        onNotify('已复制专业沟通话术，可直接粘贴发给客户或货代', 'success');
+        window.setTimeout(() => setCopiedId((c) => (c === id ? null : c)), 1800);
+      } else {
+        onNotify('复制失败，请手动选中话术复制', 'error');
+      }
+    });
   };
 
   return (
