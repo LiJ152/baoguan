@@ -275,10 +275,15 @@ describe('HS 编码批量导入导出 & 常用客户模板复单专项单测', (
     const powerbankRes = searchTariffCatalog({ q: '充电宝', page: 1, pageSize: 10 });
     expect(powerbankRes.items.some((it) => it.code8.startsWith('850760'))).toBe(true);
 
-    // 6. 全角字符清洗与截断品名修复验证
+    // 6. 全角字符清洗与截断/重名子目区分验证
     const bScan = lookupTariffByHsCode('90181210');
     expect(bScan?.name).toBe('B型超声波诊断仪');
     const excavator = lookupTariffByHsCode('84295211');
     expect(excavator?.name).toBe('农用轮胎式挖掘机');
+    const uavPhoto = lookupTariffByHsCode('88062110');
+    const uavOther = lookupTariffByHsCode('88062190');
+    expect(uavPhoto?.name).toContain('航拍无人机');
+    expect(uavOther?.name).toContain('其他');
+    expect(uavPhoto?.name).not.toBe(uavOther?.name);
   });
 });

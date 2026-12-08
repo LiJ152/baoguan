@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { X, Plus, Trash2, CheckCircle2, AlertTriangle } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { X, Plus, Trash2, CheckCircle2, AlertTriangle, Info } from 'lucide-react';
 import {
   BRAND_TYPES,
   DeclarationDirection,
@@ -32,6 +32,67 @@ function getUtf8Bytes(str: string): number {
   return new TextEncoder().encode(str).length;
 }
 
+function looksLikeBrandType(val: string): boolean {
+  const v = val.trim();
+  if (!v) return false;
+  if (BRAND_TYPES.includes(v)) return true;
+  return /^[0-4]\s*[:：]/.test(v) || /无品牌|境内自主品牌|境内收购品牌|境外品牌/.test(v);
+}
+
+function looksLikeExportBenefit(val: string): boolean {
+  const v = val.trim();
+  if (!v) return false;
+  if (EXPORT_BENEFIT_OPTIONS.includes(v)) return true;
+  return /^[0-3]\s*[:：]/.test(v) || /享惠|不适用于进口/.test(v);
+}
+
+export function buildSpecRowsFromModel(
+  initialSpecModel: string,
+  direction: DeclarationDirection,
+  templateElements?: string[]
+): { rows: Array<{ label: string; value: string }>; autoShifted: boolean } {
+  const labels = templateElements && templateElements.length > 0 ? templateElements : DEFAULT_ELEMENTS;
+  const rawParts = initialSpecModel
+    ? initialSpecModel
+        .split('|')
+        .map((p) => p.trim())
+    : [];
+
+  let parts = [...rawParts];
+  let autoShifted = false;
+
+  // 智能防错位：当模板前两项是「品牌类型 / 出口享惠情况」，而 AI 或旧数据漏写了这两项时，
+  // 自动在前面补空位右移，避免把材质/用途/型号错塞进下拉框导致丢失或整行错位。
+  const firstIsBrand = Boolean(labels[0]?.includes('品牌类型'));
+  const secondIsBenefit = Boolean(labels[1]?.includes('享惠'));
+
+  if (parts.length > 0 && firstIsBrand) {
+    if (!looksLikeBrandType(parts[0])) {
+      if (secondIsBenefit && !looksLikeExportBenefit(parts[0])) {
+        parts = ['', '', ...parts];
+      } else {
+        parts = ['', ...parts];
+      }
+      autoShifted = true;
+    } else if (secondIsBenefit && parts.length > 1 && parts[1] && !looksLikeExportBenefit(parts[1])) {
+      parts = [parts[0], '', ...parts.slice(1)];
+      autoShifted = true;
+    }
+  }
+
+  const maxLen = Math.max(labels.length, parts.length);
+  const rows = Array.from({ length: maxLen }, (_, idx) => {
+    const label = labels[idx] || `补充要素${idx + 1}`;
+    let val = parts[idx]?.trim() || '';
+    if (!val && label.includes('出口享惠') && direction === 'import') {
+      val = '3:不适用于进口报关单';
+    }
+    return { label, value: val };
+  });
+
+  return { rows, autoShifted };
+}
+
 export const SpecElementModal: React.FC<SpecElementModalProps> = ({
   open,
   direction,
@@ -42,21 +103,16 @@ export const SpecElementModal: React.FC<SpecElementModalProps> = ({
   onClose,
   onConfirm,
 }) => {
-  const initialRows = useMemo(() => {
-    const labels = templateElements && templateElements.length > 0 ? templateElements : DEFAULT_ELEMENTS;
-    const parts = initialSpecModel ? initialSpecModel.split('|') : [];
-    const maxLen = Math.max(labels.length, parts.length);
-    return Array.from({ length: maxLen }, (_, idx) => {
-      const label = labels[idx] || `补充要素${idx + 1}`;
-      let val = parts[idx]?.trim() || '';
-      if (!val && label.includes('出口享惠') && direction === 'import') {
-        val = '3:不适用于进口报关单';
-      }
-      return { label, value: val };
-    });
-  }, [initialSpecModel, templateElements, direction]);
+  const parsed = useMemo(
+    () => buildSpecRowsFromModel(initialSpecModel, direction, templateElements),
+    [initialSpecModel, templateElements, direction]
+  );
 
-  const [rows, setRows] = useState(initialRows);
+  const [rows, setRows] = useState(parsed.rows);
+
+  useEffect(() => {
+    setRows(parsed.rows);
+  }, [parsed.rows]);
 
   if (!open) return null;
 
@@ -99,6 +155,14 @@ export const SpecElementModal: React.FC<SpecElementModalProps> = ({
         </div>
 
         <div className="p-5 overflow-y-auto space-y-3 flex-1">
+          {parsed.autoShifted && (
+            <div className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 flex items-start gap-2">
+              <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <span>
+                检测到原规格型号未包含前两项固定申报要素（品牌类型 / 出口享惠情况），已自动右移完整保留全部原有内容，请补充前两项后确认即可。
+              </span>
+            </div>
+          )}
           {rows.map((row, idx) => {
             const isBrandType = row.label.includes('品牌类型');
             const isBenefit = row.label.includes('享惠');
@@ -216,7 +280,7 @@ export const SpecElementModal: React.FC<SpecElementModalProps> = ({
           </button>
           <button
             onClick={handleSave}
-            className="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm"
+            className="px-4 py-2 text-sm font-medium text-white! bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm"
           >
             确认并回填规格型号
           </button>

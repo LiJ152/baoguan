@@ -287,29 +287,49 @@ export async function extractDocumentWithAi(
     }
   }
 
+  const isExport = direction === 'export';
+  const directionRules = isExport
+    ? `【出口报关单字段方向铁律（务必严格区分，严禁填反）】：
+- domesticConsignee：境内发货人（即中国出口卖方 Shipper/Seller）；
+- overseasConsignor：境外收货人（即国外买方 Consignee/Buyer）；
+- tradeCountry：贸易国（境外买方所在国家，如瑞典/美国/德国，绝不能填中国）；
+- originOrDestCountry：运抵国（地区）（货物最终运抵的境外目的国，如瑞典/美国/德国，绝不能填中国）；
+- portOfLoadingOrDest：指运港（即单据中的 Port of Discharge / Port of Destination 境外目的港，如 GOTHENBURG, SWEDEN，绝不能填中国装运港）；
+- items[].originCountry：原产国（中国）；items[].destinationCountry：最终目的国（境外运抵国，如瑞典）；
+- items[].specModel：前两项必须尽量遵循海关规范格式「品牌类型|出口享惠情况|其余要素」（例如：1:境内自主品牌|0:出口货物在最终目的国(地区)不享受优惠关税|用途|型号|参数）。`
+    : `【进口报关单字段方向铁律（务必严格区分）】：
+- domesticConsignee：境内收货人（即中国进口买方 Consignee/Buyer）；
+- overseasConsignor：境外发货人（即国外卖方 Shipper/Seller）；
+- tradeCountry：贸易国（境外卖方所在国家，如德国/日本/美国）；
+- originOrDestCountry：启运国（货物境外发运起运国家，如德国/日本/美国）；
+- portOfLoadingOrDest：经停港/装货港（即单据中的 Port of Loading 境外装运港，如 HAMBURG, GERMANY）；
+- items[].originCountry：原产国（境外生产国，如德国）；items[].destinationCountry：境内目的地/中国；
+- items[].specModel：前两项必须尽量遵循海关规范格式「品牌类型|3:不适用于进口报关单|其余要素」（例如：4:境外品牌(其他)|3:不适用于进口报关单|用途|型号|参数）。`;
+
   const systemPrompt = `你是一名拥有 15 年经验的中国资深报关员与单证审核专家。
-请从用户上传的外贸单据（商业发票 / 装箱单 / 提运单 / 合同）中，精准提取用于填报《中华人民共和国海关${direction === 'import' ? '进口' : '出口'}货物报关单》的结构化数据。
+请从用户上传的外贸单据（商业发票 / 装箱单 / 提运单 / 合同）中，精准提取用于填报《中华人民共和国海关${isExport ? '出口' : '进口'}货物报关单》的结构化数据。
 要求：
 1. 严格仅返回一个合法 JSON 对象，禁止输出任何多余解释文字。
 2. 看不清或单据中未出现的字段请留空字符串 "" 或省略，严禁编造提单号、重量或金额。
 3. 币制统一转为 3 位标准代码（如 USD、EUR、JPY、CNY、HKD）。
 4. 成交方式统一转为 CIF / FOB / CFR / EXW / DDP / DAP / FCA。
 5. 若能推断 10 位中国海关 HS 编码请给出，并按「|」分隔拼装初步规范申报要素；对每个商品项给出 0~1 的 aiConfidence 置信度。
+${directionRules}
 
 返回 JSON 结构：
 {
   "summary": "一句话总结单据类型与提取情况",
   "header": {
-    "domesticConsignee": "",
+    "domesticConsignee": "${isExport ? '境内发货人(中国卖方)' : '境内收货人(中国买方)'}",
     "domesticCreditCode": "18位统一社会信用代码(如单据中出现)",
-    "overseasConsignor": "",
+    "overseasConsignor": "${isExport ? '境外收货人(国外买方)' : '境外发货人(国外卖方)'}",
     "blNo": "",
     "contractNo": "",
     "vesselName": "",
     "transportMode": "水路运输|航空运输|公路运输|铁路运输",
-    "tradeCountry": "",
-    "originOrDestCountry": "",
-    "portOfLoadingOrDest": "",
+    "tradeCountry": "境外贸易国中文名",
+    "originOrDestCountry": "${isExport ? '境外运抵国中文名(绝非中国)' : '境外启运国中文名'}",
+    "portOfLoadingOrDest": "${isExport ? '境外指运港(Port of Discharge)' : '境外装货港(Port of Loading)'}",
     "incoterm": "CIF|FOB|CFR|EXW|DDP|DAP|FCA",
     "currency": "USD",
     "packages": 0,
@@ -379,6 +399,61 @@ export async function extractDocumentWithAi(
   const headerPatch: Partial<Declaration> = { ...(parsedJson.header || {}) };
   if (headerPatch.packageType) {
     headerPatch.packageType = normalizePackageType(headerPatch.packageType);
+  }
+  // 出口方向双保险纠偏：防止模型把「运抵国」错填成中国，或把「指运港」错填成中国装运港
+  if (direction === 'export') {
+    const rawText = parsed.extractedText || '';
+    const podMatch = rawText.match(
+      /(?:Port\s+of\s+(?:Discharge|Destination)|Destination\s+Port|POD|目的港|指运港)[\s:：]+([^\r\n]+)/i
+    );
+    const extractedPod = podMatch?.[1]?.trim() || '';
+    const isChinaCountry = (val?: string) => /^(中国|中国大陆|china|prc)$/i.test((val || '').trim());
+    const looksLikeChinaPort = (val?: string) =>
+      /\bCHINA\b|中国|SHENZHEN|SHANGHAI|NINGBO|QINGDAO|TIANJIN|XIAMEN|GUANGZHOU|YANTIAN|SHEKOU|深圳|上海|宁波|青岛|天津|厦门|广州|盐田/i.test(
+        val || ''
+      );
+
+    if (
+      extractedPod &&
+      (!headerPatch.portOfLoadingOrDest?.trim() || looksLikeChinaPort(headerPatch.portOfLoadingOrDest))
+    ) {
+      headerPatch.portOfLoadingOrDest = extractedPod;
+    }
+
+    const firstItemDest = (parsedJson.items || [])[0]?.destinationCountry?.trim() || '';
+    if (isChinaCountry(headerPatch.originOrDestCountry) || !headerPatch.originOrDestCountry?.trim()) {
+      if (headerPatch.tradeCountry && !isChinaCountry(headerPatch.tradeCountry)) {
+        headerPatch.originOrDestCountry = headerPatch.tradeCountry;
+      } else if (firstItemDest && !isChinaCountry(firstItemDest)) {
+        headerPatch.originOrDestCountry = firstItemDest;
+      } else if (extractedPod) {
+        const countryMap: Array<[RegExp, string]> = [
+          [/SWEDEN/i, '瑞典'],
+          [/GERMANY/i, '德国'],
+          [/USA|UNITED STATES|LOS ANGELES|NEW YORK|LONG BEACH/i, '美国'],
+          [/JAPAN|TOKYO|OSAKA|YOKOHAMA/i, '日本'],
+          [/UK|UNITED KINGDOM|LONDON|FELIXSTOWE/i, '英国'],
+          [/FRANCE|LE HAVRE|MARSEILLE/i, '法国'],
+          [/NETHERLANDS|ROTTERDAM/i, '荷兰'],
+          [/ITALY|GENOA/i, '意大利'],
+          [/AUSTRALIA|SYDNEY|MELBOURNE/i, '澳大利亚'],
+          [/SINGAPORE/i, '新加坡'],
+          [/KOREA|BUSAN|INCHEON/i, '韩国'],
+          [/VIETNAM|HO CHI MINH|HAIPHONG/i, '越南'],
+          [/THAILAND|BANGKOK|LAEM CHABANG/i, '泰国'],
+          [/MALAYSIA|PORT KLANG/i, '马来西亚'],
+          [/MEXICO/i, '墨西哥'],
+          [/CANADA|VANCOUVER/i, '加拿大'],
+        ];
+        const hit = countryMap.find(([re]) => re.test(`${extractedPod} ${headerPatch.overseasConsignor || ''}`));
+        headerPatch.originOrDestCountry = hit ? hit[1] : '';
+      } else {
+        headerPatch.originOrDestCountry = '';
+      }
+    }
+    if (isChinaCountry(headerPatch.tradeCountry) && headerPatch.originOrDestCountry && !isChinaCountry(headerPatch.originOrDestCountry)) {
+      headerPatch.tradeCountry = headerPatch.originOrDestCountry;
+    }
   }
   // 双保险：若原单据文本中出现 18 位统一社会信用代码但模型漏提，自动正则补齐
   if (!headerPatch.domesticCreditCode?.trim() && parsed.extractedText) {

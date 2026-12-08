@@ -84,6 +84,7 @@ export const HsAssistant: React.FC<HsAssistantProps> = ({
   const [showAllRows, setShowAllRows] = useState(false);
   const [direction, setDirection] = useState<DeclarationDirection>('import');
   const [localList, setLocalList] = useState<HsLibraryEntry[]>([]);
+  const [companyTotal, setCompanyTotal] = useState(0);
   const [tariffSection, setTariffSection] = useState('all');
   const [tariffPage, setTariffPage] = useState(1);
   const [tariffLoading, setTariffLoading] = useState(false);
@@ -131,7 +132,10 @@ export const HsAssistant: React.FC<HsAssistantProps> = ({
     try {
       const data = await api.searchHs(kw);
       setLocalList(data);
-      if (!kw) onHsCountChange(data.length);
+      if (!kw || !kw.trim()) {
+        setCompanyTotal(data.length);
+        onHsCountChange(data.length);
+      }
     } catch (err) {
       onNotify(err instanceof Error ? err.message : '检索本地归类库失败', 'error');
     }
@@ -339,7 +343,7 @@ export const HsAssistant: React.FC<HsAssistantProps> = ({
         <div>
           <h1 className="text-xl font-bold text-slate-900">HS 智能归类 & 2026 全量海关税则库</h1>
           <p className="text-sm text-slate-600 mt-0.5">
-            内置 <strong>{tariffRes.catalogTotal.toLocaleString()}</strong> 条 2026 中国海关全量税则（覆盖全 21 类 97 章）+ <strong>{localList.length}</strong> 条公司 10 位精选实务库
+            内置 <strong>{tariffRes.catalogTotal.toLocaleString()}</strong> 条 2026 中国海关全量税则（覆盖全 21 类 97 章）+ <strong>{companyTotal || localList.length}</strong> 条公司 10 位精选实务库
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

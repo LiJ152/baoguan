@@ -310,6 +310,15 @@ export const HS_QUIZ_BANK: HsQuizQuestion[] = [
   },
 ];
 
+function shuffleArray<T>(items: T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
 export function pickHsQuizQuestions(
   topic: HsQuizTopic = 'all',
   count = 5,
@@ -317,9 +326,14 @@ export function pickHsQuizQuestions(
 ): HsQuizQuestion[] {
   const pool = topic === 'all' ? [...HS_QUIZ_BANK] : HS_QUIZ_BANK.filter((q) => q.topic === topic);
   const prioritySet = new Set(prioritizeIds);
-  const prioritized = pool.filter((q) => prioritySet.has(q.id)).sort(() => Math.random() - 0.5);
-  const rest = pool.filter((q) => !prioritySet.has(q.id)).sort(() => Math.random() - 0.5);
-  return [...prioritized, ...rest].slice(0, Math.min(count, pool.length));
+  const prioritized = shuffleArray(pool.filter((q) => prioritySet.has(q.id)));
+  const rest = shuffleArray(pool.filter((q) => !prioritySet.has(q.id)));
+  const selected = [...prioritized, ...rest].slice(0, Math.min(count, pool.length));
+  // 每次抽题同时打乱每道题的 A/B/C/D 选项顺序，避免正确答案固定在 A 项
+  return selected.map((q) => ({
+    ...q,
+    options: shuffleArray(q.options),
+  }));
 }
 
 export function getHsQuizQuestionById(id: string): HsQuizQuestion | undefined {

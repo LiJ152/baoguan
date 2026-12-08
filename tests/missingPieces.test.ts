@@ -6,6 +6,7 @@ import {
   deriveAttachedDocsChecklist,
 } from '../shared/training/learningLibrary.js';
 import { getLessonById } from '../shared/training/lessons.js';
+import { pickHsQuizQuestions } from '../shared/training/hsQuizBank.js';
 import { exportLearningArchive } from '../server/db/database.js';
 
 describe('4 大缺失拼图功能核心单测', () => {
@@ -61,5 +62,16 @@ describe('4 大缺失拼图功能核心单测', () => {
     expect(archive.version).toBe(1);
     expect(raw).not.toContain('apiKey');
     expect(raw).not.toContain('sk-');
+  });
+
+  it('HS 归类快训营抽题应随机打乱 A/B/C/D 选项，不固定全在 A 项', () => {
+    const qs = pickHsQuizQuestions('all', 16);
+    expect(qs.length).toBe(16);
+    const correctPositions = qs.map((q) =>
+      q.options.findIndex((opt) => opt.hsCode === q.correctHsCode)
+    );
+    expect(correctPositions.every((idx) => idx >= 0 && idx < 4)).toBe(true);
+    // 16 道题独立洗牌后，正确答案索引集合应至少覆盖 2 个以上不同位置（绝不全是 0）
+    expect(new Set(correctPositions).size).toBeGreaterThanOrEqual(2);
   });
 });
