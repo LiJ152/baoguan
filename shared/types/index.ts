@@ -238,6 +238,7 @@ export interface TariffSearchResponse {
   totalPages: number;
   sections: TariffSectionStat[];
   items: TariffCatalogEntry[];
+  matchedHint?: string;
 }
 
 export type DeclarationTemplateScope = 'personal' | 'team';

@@ -261,5 +261,24 @@ describe('HS 编码批量导入导出 & 常用客户模板复单专项单测', (
     const secRes = searchTariffCatalog({ section: sec0, page: 2, pageSize: 24 });
     expect(secRes.items.every((it) => it.section === sec0)).toBe(true);
     expect(secRes.page).toBeLessThanOrEqual(secRes.totalPages);
+
+    // 5. 外贸俗称同义词自动关联官方税则
+    const wineRes = searchTariffCatalog({ q: '红酒', page: 1, pageSize: 10 });
+    expect(wineRes.total).toBeGreaterThan(0);
+    expect(wineRes.items.some((it) => it.code8.startsWith('2204'))).toBe(true);
+    expect(wineRes.matchedHint).toContain('红酒');
+
+    const droneRes = searchTariffCatalog({ q: '无人机', page: 1, pageSize: 10 });
+    expect(droneRes.total).toBeGreaterThan(0);
+    expect(droneRes.items.some((it) => it.code8.startsWith('8806'))).toBe(true);
+
+    const powerbankRes = searchTariffCatalog({ q: '充电宝', page: 1, pageSize: 10 });
+    expect(powerbankRes.items.some((it) => it.code8.startsWith('850760'))).toBe(true);
+
+    // 6. 全角字符清洗与截断品名修复验证
+    const bScan = lookupTariffByHsCode('90181210');
+    expect(bScan?.name).toBe('B型超声波诊断仪');
+    const excavator = lookupTariffByHsCode('84295211');
+    expect(excavator?.name).toBe('农用轮胎式挖掘机');
   });
 });

@@ -447,8 +447,8 @@ app.post('/api/hs/import/commit', requireAuth, (req, res) => {
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ error: '没有可导入的有效 HS 记录' });
     }
-    if (items.length > 1000) {
-      return res.status(400).json({ error: '单次最多导入 1000 条记录' });
+    if (items.length > 15000) {
+      return res.status(400).json({ error: '单次最多导入 15,000 条记录，请分批导入' });
     }
     const isAdmin = req.authUser!.role === 'admin';
     if (requestedStrategy === 'overwrite' && !isAdmin) {

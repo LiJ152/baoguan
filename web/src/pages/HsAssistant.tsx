@@ -16,6 +16,7 @@ import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
+  ExternalLink,
 } from 'lucide-react';
 import {
   DeclarationDirection,
@@ -542,9 +543,16 @@ export const HsAssistant: React.FC<HsAssistantProps> = ({
         <div className="space-y-4">
           <div className="text-xs text-slate-700 bg-blue-50/70 border border-blue-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
             <span>
-              本视图收录 <strong>2026 版《中华人民共和国进出口税则》全部 21 类 97 章共 {tariffRes.catalogTotal.toLocaleString()} 条 8 位基础子目</strong>（含法定单位、9%/13% 增值税率、出口退税率与官方税则页码）。具体 10 位扩展后缀与动态监管条件（A/B/L 等），实报前请核对单一窗口，确认后可一键收录至公司 10 位库。
+              本视图收录 <strong>2026 版《中华人民共和国进出口税则》全部 21 类 97 章共 {tariffRes.catalogTotal.toLocaleString()} 条 8 位基础子目</strong>（支持直接搜「红酒/无人机/充电宝」等外贸俗称）。具体 10 位扩展码与动态监管条件可点卡片右上角「查 10 位/监管」一键核对，确认后收录至公司 10 位库。
             </span>
           </div>
+
+          {tariffRes.matchedHint && (
+            <div className="text-xs font-medium text-indigo-800 bg-indigo-50 border border-indigo-200 rounded-xl px-4 py-2 flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+              <span>{tariffRes.matchedHint}</span>
+            </div>
+          )}
 
           {tariffRes.items.length === 0 ? (
             <div className="bg-white rounded-xl border border-slate-200 p-10 text-center space-y-2">
@@ -589,13 +597,24 @@ export const HsAssistant: React.FC<HsAssistantProps> = ({
                             </div>
                           )}
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenAddFromTariff(entry)}
-                          className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2.5 py-1.5 rounded-lg shrink-0 whitespace-nowrap"
-                        >
-                          <BookmarkPlus className="w-3.5 h-3.5" /> 收录到公司 10 位库
-                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <a
+                            href={`https://www.hsbianma.com/Search?keywords=${entry.code8}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 px-2.5 py-1.5 rounded-lg whitespace-nowrap"
+                            title="新窗口查询该 8 位税号下的实时 10 位扩展码、监管条件与最新申报要素"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5 text-slate-600" /> 查 10 位/监管
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenAddFromTariff(entry)}
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2.5 py-1.5 rounded-lg whitespace-nowrap"
+                          >
+                            <BookmarkPlus className="w-3.5 h-3.5" /> 收录公司库
+                          </button>
+                        </div>
                       </div>
 
                       <div className="flex flex-wrap gap-1.5 text-xs">
