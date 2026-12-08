@@ -33,7 +33,7 @@ import { api } from './api';
 import { AuthPage } from './pages/AuthPage';
 import { LearningMap } from './pages/LearningMap';
 import type { KnowledgeSubTab } from './pages/KnowledgeGuide';
-import { MentorDrawer } from './components/MentorDrawer';
+import { MentorDrawer, ExternalMentorPrompt } from './components/MentorDrawer';
 
 // 非首屏重型业务页按需拆包懒加载，显著压缩登录页与首页首屏体积
 const TrainingLab = lazy(() => import('./pages/TrainingLab').then((m) => ({ default: m.TrainingLab })));
@@ -120,6 +120,7 @@ export const App: React.FC = () => {
     briefing?: string;
     currentSummary?: string;
   }>({});
+  const [mentorPrompt, setMentorPrompt] = useState<ExternalMentorPrompt | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
 
   const notify = (message: string, type: 'success' | 'error' | 'info' = 'info') => {
@@ -803,6 +804,17 @@ export const App: React.FC = () => {
               setToolSubTab('free_dashboard');
               setTab('tools');
             }}
+            onAskMentor={(displayQuestion, question, summary) => {
+              setMentorPrompt({
+                id: Date.now(),
+                displayQuestion,
+                question,
+                context: {
+                  lessonTitle: '真单审单手把手教改',
+                  currentSummary: summary,
+                },
+              });
+            }}
             onNotify={notify}
           />
         )}
@@ -840,6 +852,7 @@ export const App: React.FC = () => {
       {tab !== 'admin' && tab !== 'profile' && tab !== 'settings' && (
         <MentorDrawer
           context={tab === 'training' || tab === 'random_drill' ? mentorContext : undefined}
+          externalPrompt={mentorPrompt}
           buttonOffsetClass={
             tab === 'training' || tab === 'custom_lesson' || tab === 'random_drill'
               ? 'bottom-16 right-5'

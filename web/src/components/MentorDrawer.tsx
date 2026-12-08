@@ -1,13 +1,23 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { MessageCircleQuestion, X, Send, Loader2, GraduationCap } from 'lucide-react';
 import { api } from '../api';
 
+export interface MentorContext {
+  lessonTitle?: string;
+  briefing?: string;
+  currentSummary?: string;
+}
+
+export interface ExternalMentorPrompt {
+  id: number;
+  displayQuestion?: string;
+  question: string;
+  context?: MentorContext;
+}
+
 interface MentorDrawerProps {
-  context?: {
-    lessonTitle?: string;
-    briefing?: string;
-    currentSummary?: string;
-  };
+  context?: MentorContext;
+  externalPrompt?: ExternalMentorPrompt | null;
   buttonOffsetClass?: string;
 }
 
@@ -25,26 +35,46 @@ const QUICK_QUESTIONS = [
 
 export const MentorDrawer: React.FC<MentorDrawerProps> = ({
   context,
+  externalPrompt = null,
   buttonOffsetClass = 'bottom-5 right-5',
 }) => {
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [activeContext, setActiveContext] = useState<MentorContext | undefined>(context);
+  const handledPromptIdRef = useRef<number>(0);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       role: 'mentor',
-      text: '你好！我是你的报关老师傅。实操遇到看不懂的英文单据、拿不准的成交方式或规范申报要素，随时直接问我！',
+      text: '你好！我是你的报关老师傅。实操遇到看不懂的英文单据、拿不准的成交方式或审单红黄灯，随时直接问我！',
     },
   ]);
 
-  const sendQuestion = async (q: string) => {
+  useEffect(() => {
+    setActiveContext(context);
+  }, [context]);
+
+  useEffect(() => {
+    if (open && scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }
+  }, [messages, loading, open]);
+
+  const sendQuestion = async (
+    q: string,
+    opts?: { displayQuestion?: string; overrideContext?: MentorContext }
+  ) => {
     const trimmed = q.trim();
     if (!trimmed || loading) return;
-    setMessages((prev) => [...prev, { role: 'user', text: trimmed }]);
+    const shown = (opts?.displayQuestion || trimmed).trim();
+    const ctxToUse = opts?.overrideContext || activeContext || context;
+    if (opts?.overrideContext) setActiveContext(opts.overrideContext);
+    setMessages((prev) => [...prev, { role: 'user', text: shown }]);
     setInput('');
     setLoading(true);
     try {
-      const res = await api.askMentor(trimmed, context);
+      const res = await api.askMentor(trimmed, ctxToUse);
       setMessages((prev) => [...prev, { role: 'mentor', text: res.answer }]);
     } catch (err) {
       setMessages((prev) => [
@@ -55,6 +85,16 @@ export const MentorDrawer: React.FC<MentorDrawerProps> = ({
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (!externalPrompt || externalPrompt.id === handledPromptIdRef.current) return;
+    handledPromptIdRef.current = externalPrompt.id;
+    setOpen(true);
+    void sendQuestion(externalPrompt.question, {
+      displayQuestion: externalPrompt.displayQuestion,
+      overrideContext: externalPrompt.context,
+    });
+  }, [externalPrompt?.id]);
 
   return (
     <>
@@ -78,7 +118,9 @@ export const MentorDrawer: React.FC<MentorDrawerProps> = ({
               <div>
                 <div className="text-base font-bold leading-tight">AI 报关老师傅</div>
                 <div className="text-xs text-blue-100 leading-tight mt-0.5">
-                  {context?.lessonTitle ? `当前辅导：${context.lessonTitle}` : '随身答疑 · 大模型深度辅导'}
+                  {activeContext?.lessonTitle
+                    ? `当前辅导：${activeContext.lessonTitle}`
+                    : '随身答疑 · 大模型深度辅导'}
                 </div>
               </div>
             </div>
@@ -91,7 +133,7 @@ export const MentorDrawer: React.FC<MentorDrawerProps> = ({
             </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-4 space-y-3.5 bg-slate-50">
+          <div ref={scrollRef} className="flex-1 overflow-y-auto p-4 space-y-3.5 bg-slate-50">
             {messages.map((m, idx) => (
               <div
                 key={idx}

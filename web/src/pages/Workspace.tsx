@@ -23,6 +23,10 @@ import {
   BookmarkPlus,
   ClipboardList,
   Wand2,
+  MessageCircleQuestion,
+  Check,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import {
   AppSettings,
@@ -58,7 +62,28 @@ interface WorkspaceProps {
   autoOpenCopyGuide?: boolean;
   initialMissingToConfirm?: string[];
   onBack: () => void;
+  onAskMentor?: (displayQuestion: string, question: string, summary: string) => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
+}
+
+function isEvidenceReminderIssue(issue: AuditIssue): boolean {
+  if (issue.severity === 'error') return false;
+  if (issue.source === 'ai') return true;
+  return (
+    issue.code.startsWith('RISK_FAMOUS_BRAND') ||
+    issue.code.startsWith('RISK_BATTERY_DANGEROUS') ||
+    issue.code.startsWith('RISK_MAGNETIC') ||
+    issue.code.startsWith('RISK_USED_EQUIPMENT') ||
+    issue.code.startsWith('ITEM_REG_COND_') ||
+    issue.code.startsWith('ITEM_QUARANTINE_') ||
+    issue.code.startsWith('ITEM_REIMPORT_CN_') ||
+    issue.code === 'WT_RATIO_HIGH' ||
+    issue.code === 'INCOTERM_EXP_CIF_NO_DEDUCT'
+  );
+}
+
+function getIssueAckKey(issue: AuditIssue): string {
+  return `${issue.code}|${issue.itemNo || 0}|${issue.title.replace(/^\[AI复核\]\s*/i, '').trim()}`;
 }
 
 export const Workspace: React.FC<WorkspaceProps> = ({
@@ -69,6 +94,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   autoOpenCopyGuide = false,
   initialMissingToConfirm,
   onBack,
+  onAskMentor,
   onNotify,
 }) => {
   const [dec, setDec] = useState<Declaration | null>(null);
@@ -91,11 +117,44 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   const [recoverableDraft, setRecoverableDraft] = useState<Declaration | null>(null);
   const draftStorageKey = `tg_workspace_draft_${declarationId}`;
 
-  // AI 深度复核与审单筛选
+  // AI 深度复核、审单筛选与备证核实确认
   const [aiAuditLoading, setAiAuditLoading] = useState(false);
   const [aiIssues, setAiIssues] = useState<AuditIssue[]>([]);
   const [aiAuditSnapshot, setAiAuditSnapshot] = useState<string>('');
   const [auditFilter, setAuditFilter] = useState<'all' | 'error' | 'warning' | 'info'>('all');
+  const ackStorageKey = `tg_ack_issues_${declarationId}`;
+  const [ackedIssueKeys, setAckedIssueKeys] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem(`tg_ack_issues_${declarationId}`);
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [showAckedList, setShowAckedList] = useState(false);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(ackStorageKey);
+      setAckedIssueKeys(raw ? (JSON.parse(raw) as string[]) : []);
+    } catch {
+      setAckedIssueKeys([]);
+    }
+  }, [ackStorageKey]);
+
+  const toggleAckIssue = (issue: AuditIssue) => {
+    const key = getIssueAckKey(issue);
+    setAckedIssueKeys((prev) => {
+      const exists = prev.includes(key);
+      const next = exists ? prev.filter((k) => k !== key) : [...prev, key];
+      try {
+        window.localStorage.setItem(ackStorageKey, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
 
   // 税费分摊方式
   const [allocMethod, setAllocMethod] = useState<'value' | 'weight'>('value');
@@ -207,23 +266,41 @@ export const Workspace: React.FC<WorkspaceProps> = ({
     });
   }, [ruleAudit, aiIssues]);
 
+  const ackedKeySet = useMemo(() => new Set(ackedIssueKeys), [ackedIssueKeys]);
+
+  const activeIssues = useMemo(
+    () =>
+      combinedIssues.filter(
+        (i) => !(isEvidenceReminderIssue(i) && ackedKeySet.has(getIssueAckKey(i)))
+      ),
+    [combinedIssues, ackedKeySet]
+  );
+
+  const ackedIssues = useMemo(
+    () =>
+      combinedIssues.filter(
+        (i) => isEvidenceReminderIssue(i) && ackedKeySet.has(getIssueAckKey(i))
+      ),
+    [combinedIssues, ackedKeySet]
+  );
+
   const errorCountTotal = useMemo(
-    () => combinedIssues.filter((i) => i.severity === 'error').length,
-    [combinedIssues]
+    () => activeIssues.filter((i) => i.severity === 'error').length,
+    [activeIssues]
   );
   const warningCountTotal = useMemo(
-    () => combinedIssues.filter((i) => i.severity === 'warning').length,
-    [combinedIssues]
+    () => activeIssues.filter((i) => i.severity === 'warning').length,
+    [activeIssues]
   );
   const infoCountTotal = useMemo(
-    () => combinedIssues.filter((i) => i.severity === 'info').length,
-    [combinedIssues]
+    () => activeIssues.filter((i) => i.severity === 'info').length,
+    [activeIssues]
   );
 
   const visibleIssues = useMemo(() => {
-    if (auditFilter === 'all') return combinedIssues;
-    return combinedIssues.filter((i) => i.severity === auditFilter);
-  }, [combinedIssues, auditFilter]);
+    if (auditFilter === 'all') return activeIssues;
+    return activeIssues.filter((i) => i.severity === auditFilter);
+  }, [activeIssues, auditFilter]);
 
   const isAiAuditStale = useMemo(() => {
     if (!dec || aiIssues.length === 0 || !aiAuditSnapshot) return false;
@@ -349,61 +426,347 @@ export const Workspace: React.FC<WorkspaceProps> = ({
     }
   };
 
-  // 针对高频确定性审单问题的卡片内一键快捷修复
-  const getQuickFixForIssue = (
-    issue: AuditIssue
-  ): { label: string; apply: () => void } | null => {
-    if (issue.code === 'HDR_WOOD_NO_IPPC') {
-      return {
-        label: '一键补写 IPPC 声明',
-        apply: () => {
-          const base = dec.marksAndRemarks?.trim();
-          const nextMarks = base ? `${base}；已加施IPPC标识` : '已加施IPPC标识';
-          updateHeader('marksAndRemarks', nextMarks);
-          onNotify('已在备注栏补充「已加施IPPC标识」', 'success');
-        },
-      };
+  // 为当前单条审单问题构建上下文摘要并拉起 AI 报关老师傅手把手教改
+  const handleAskMentorForIssue = (issue: AuditIssue) => {
+    if (!onAskMentor) return;
+    const cleanTitle = issue.title.replace(/^\[AI复核\]\s*/i, '');
+    const cc = dec.crossCheck;
+    const ccLines: string[] = [];
+    if (cc?.invoice) {
+      ccLines.push(
+        `商业发票(总价=${cc.invoice.totalAmount || '空'} ${cc.invoice.currency || ''}，毛重=${cc.invoice.grossWeight || '空'}，件数=${cc.invoice.packages || '空'})`
+      );
     }
-    if (issue.code === 'INCOTERM_IMP_FOB_NO_INS' || issue.code === 'INCOTERM_IMP_CFR_NO_INS') {
-      return {
-        label: '一键按 0.3% 费率填保费',
+    if (cc?.packingList) {
+      ccLines.push(
+        `装箱单(毛重=${cc.packingList.grossWeight || '空'}KG，净重=${cc.packingList.netWeight || '空'}KG，件数=${cc.packingList.packages || '空'})`
+      );
+    }
+    if (cc?.billOfLading) {
+      ccLines.push(
+        `提运单(提单号=${cc.billOfLading.blNo || '空'}，毛重=${cc.billOfLading.grossWeight || '空'}KG，件数=${cc.billOfLading.packages || '空'})`
+      );
+    }
+    const targetItem =
+      issue.itemNo && issue.itemNo >= 1 ? dec.items[issue.itemNo - 1] : undefined;
+    const summary = [
+      `报关单方向：${dec.direction === 'import' ? '进口' : '出口'} | 成交方式：${dec.incoterm} | 币制：${dec.currency}`,
+      `包装种类：${dec.packageType || '空'} | 件数：${dec.packages} | 毛重：${dec.grossWeight} KG | 净重：${dec.netWeight} KG`,
+      `运费：${dec.freight} | 保费：${dec.insurance}（标记 ${dec.insuranceMark}） | 提运单号：${dec.blNo || '空'}`,
+      `备注：${dec.marksAndRemarks || '空'}`,
+      ccLines.length > 0 ? `三单核对基准：${ccLines.join('；')}` : '',
+      targetItem
+        ? `相关商品（第${targetItem.itemNo}项）：HS=${targetItem.hsCode || '空'}，品名=${targetItem.name}，数量=${targetItem.qty}${targetItem.unit}，单价=${targetItem.unitPrice}，总价=${targetItem.totalPrice}，规格=${targetItem.specModel || '空'}`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const displayQuestion = `手把手教我怎么改：「${cleanTitle}」`;
+    const fullQuestion = `我的报关单审单中心提示了这个问题：\n- 标题：${cleanTitle}（${issue.category}）\n- 详情：${issue.message}\n- 系统原建议：${issue.suggestion}\n\n请结合我上面这张报关单的具体数据，手把手教我怎么处理：1. 要不要改报关单、具体把哪一栏改成什么；2. 要不要先找货代或客户确认；3. 如果需要沟通请给我一句可直接发微信的话术。`;
+    onAskMentor(displayQuestion, fullQuestion, summary);
+  };
+
+  // 针对 15 类高频审单问题的卡片内「一键操作 / 直达修正」按钮集合
+  const getQuickActionsForIssue = (
+    issue: AuditIssue
+  ): Array<{ label: string; variant?: 'primary' | 'secondary'; apply: () => void }> => {
+    const actions: Array<{ label: string; variant?: 'primary' | 'secondary'; apply: () => void }> = [];
+    const cc = dec.crossCheck;
+
+    // 1. 毛重与提单/箱单不一致 → 直接按提单或箱单同步
+    if (issue.code.startsWith('CC_GW_')) {
+      const blGw = cc?.billOfLading?.grossWeight;
+      const plGw = cc?.packingList?.grossWeight;
+      const invGw = cc?.invoice?.grossWeight;
+      if (blGw && blGw > 0 && plGw && plGw > 0 && Math.abs(blGw - plGw) <= 0.1) {
+        actions.push({
+          label: `按提单/箱单改为 ${blGw} KG`,
+          variant: 'primary',
+          apply: () => {
+            updateHeader('grossWeight', blGw);
+            onNotify(`已按提运单与装箱单将毛重改为 ${blGw} KG`, 'success');
+          },
+        });
+      } else {
+        if (blGw && blGw > 0 && Math.abs(dec.grossWeight - blGw) > 0.1) {
+          actions.push({
+            label: `以提运单为准改为 ${blGw} KG`,
+            variant: 'primary',
+            apply: () => {
+              updateHeader('grossWeight', blGw);
+              onNotify(`已按提运单将毛重改为 ${blGw} KG`, 'success');
+            },
+          });
+        }
+        if (plGw && plGw > 0 && Math.abs(dec.grossWeight - plGw) > 0.1 && (!blGw || Math.abs(plGw - blGw) > 0.1)) {
+          actions.push({
+            label: `以装箱单为准改为 ${plGw} KG`,
+            variant: actions.length === 0 ? 'primary' : 'secondary',
+            apply: () => {
+              updateHeader('grossWeight', plGw);
+              onNotify(`已按装箱单将毛重改为 ${plGw} KG`, 'success');
+            },
+          });
+        }
+        if (actions.length === 0 && invGw && invGw > 0) {
+          actions.push({
+            label: `以发票为准改为 ${invGw} KG`,
+            variant: 'primary',
+            apply: () => {
+              updateHeader('grossWeight', invGw);
+              onNotify(`已按商业发票将毛重改为 ${invGw} KG`, 'success');
+            },
+          });
+        }
+      }
+      return actions;
+    }
+
+    // 2. 净重与箱单/提单不一致
+    if (issue.code.startsWith('CC_NW_')) {
+      const targetNw = cc?.packingList?.netWeight || cc?.billOfLading?.netWeight || cc?.invoice?.netWeight;
+      const srcLabel = cc?.packingList?.netWeight ? '装箱单' : cc?.billOfLading?.netWeight ? '提运单' : '商业发票';
+      if (targetNw && targetNw > 0) {
+        actions.push({
+          label: `以${srcLabel}为准改为 ${targetNw} KG`,
+          variant: 'primary',
+          apply: () => {
+            updateHeader('netWeight', targetNw);
+            onNotify(`已按${srcLabel}将净重改为 ${targetNw} KG`, 'success');
+          },
+        });
+      }
+      return actions;
+    }
+
+    // 3. 件数与提单/箱单不一致
+    if (issue.code.startsWith('CC_PKG_')) {
+      const targetPkg = cc?.billOfLading?.packages || cc?.packingList?.packages || cc?.invoice?.packages;
+      const srcLabel = cc?.billOfLading?.packages ? '提运单' : cc?.packingList?.packages ? '装箱单' : '商业发票';
+      if (targetPkg && targetPkg > 0) {
+        actions.push({
+          label: `以${srcLabel}为准改为 ${targetPkg} 件`,
+          variant: 'primary',
+          apply: () => {
+            updateHeader('packages', targetPkg);
+            onNotify(`已按${srcLabel}将件数改为 ${targetPkg} 件`, 'success');
+          },
+        });
+      }
+      return actions;
+    }
+
+    // 4. 提运单号不一致
+    if (issue.code.startsWith('CC_BLNO_')) {
+      const targetBl = cc?.billOfLading?.blNo || cc?.packingList?.blNo || cc?.invoice?.blNo;
+      if (targetBl) {
+        actions.push({
+          label: '以提运单为准同步提单号',
+          variant: 'primary',
+          apply: () => {
+            updateHeader('blNo', targetBl);
+            onNotify(`已同步提运单号为 ${targetBl}`, 'success');
+          },
+        });
+      }
+      return actions;
+    }
+
+    // 5. 币制不一致
+    if (issue.code.startsWith('CC_CURR_')) {
+      const targetCurr = cc?.invoice?.currency || cc?.packingList?.currency;
+      if (targetCurr) {
+        actions.push({
+          label: `以发票为准改为 ${targetCurr}`,
+          variant: 'primary',
+          apply: () => {
+            updateHeader('currency', targetCurr);
+            onNotify(`已将表头币制改为 ${targetCurr}`, 'success');
+          },
+        });
+      }
+      return actions;
+    }
+
+    // 6. 非散装毛重等于净重 → 若提单/箱单有更大毛重则直接同步
+    if (issue.code === 'WT_GROSS_EQ_NET') {
+      const refGw = cc?.billOfLading?.grossWeight || cc?.packingList?.grossWeight;
+      if (refGw && refGw > dec.netWeight) {
+        actions.push({
+          label: `同步提单/箱单毛重 ${refGw} KG`,
+          variant: 'primary',
+          apply: () => {
+            updateHeader('grossWeight', refGw);
+            onNotify(`已将毛重更新为 ${refGw} KG（大于净重 ${dec.netWeight} KG）`, 'success');
+          },
+        });
+      }
+      return actions;
+    }
+
+    // 7. 毛重小于净重 → 一键互换毛净重
+    if (issue.code === 'WT_GROSS_LT_NET' && dec.grossWeight > 0 && dec.netWeight > 0) {
+      actions.push({
+        label: `互换毛净重（毛 ${dec.netWeight} / 净 ${dec.grossWeight}）`,
+        variant: 'primary',
         apply: () => {
           setDec((prev) =>
-            prev ? { ...prev, insuranceMark: '1', insurance: 0.3 } : prev
+            prev ? { ...prev, grossWeight: prev.netWeight, netWeight: prev.grossWeight } : prev
           );
+          onNotify('已互换毛重与净重', 'success');
+        },
+      });
+      return actions;
+    }
+
+    // 8. 天然木箱缺 IPPC → 提供二选一：补写 IPPC 或改选免熏蒸胶合板箱
+    if (issue.code === 'HDR_WOOD_NO_IPPC') {
+      actions.push(
+        {
+          label: '补写 IPPC 声明',
+          variant: 'primary',
+          apply: () => {
+            const base = dec.marksAndRemarks?.trim();
+            const nextMarks = base ? `${base}；已加施IPPC标识` : '已加施IPPC标识';
+            updateHeader('marksAndRemarks', nextMarks);
+            onNotify('已在备注栏补充「已加施IPPC标识」', 'success');
+          },
+        },
+        {
+          label: '改选免熏蒸胶合板箱',
+          variant: 'secondary',
+          apply: () => {
+            updateHeader('packageType', '胶合板/再生木箱');
+            onNotify('已将包装种类改为「胶合板/再生木箱」', 'success');
+          },
+        }
+      );
+      return actions;
+    }
+
+    // 9. 散装件数非 1
+    if (issue.code === 'HDR_BULK_PACKAGES_WARN') {
+      actions.push({
+        label: '将件数改为 1',
+        variant: 'primary',
+        apply: () => {
+          updateHeader('packages', 1);
+          onNotify('已按散装规范将件数改为 1', 'success');
+        },
+      });
+      return actions;
+    }
+
+    // 10. FOB / CFR 缺保费
+    if (issue.code === 'INCOTERM_IMP_FOB_NO_INS' || issue.code === 'INCOTERM_IMP_CFR_NO_INS') {
+      actions.push({
+        label: '按 0.3% 费率填保费',
+        variant: 'primary',
+        apply: () => {
+          setDec((prev) => (prev ? { ...prev, insuranceMark: '1', insurance: 0.3 } : prev));
           onNotify('已按海关惯例将保费设为「率(%) 0.3」', 'success');
         },
-      };
+      });
+      return actions;
     }
+
+    // 11. 进口 CIF / 出口 FOB 多填了运保费
+    if (issue.code === 'INCOTERM_IMP_CIF_EXTRA_FEE' || issue.code === 'INCOTERM_EXP_FOB_EXTRA_FEE') {
+      actions.push({
+        label: '一键清零表头运保费',
+        variant: 'primary',
+        apply: () => {
+          setDec((prev) => (prev ? { ...prev, freight: 0, insurance: 0 } : prev));
+          onNotify('已清零表头运费与保费', 'success');
+        },
+      });
+      return actions;
+    }
+
+    // 12. 进口 CFR 多填了运费
+    if (issue.code === 'INCOTERM_IMP_CFR_HAS_FREIGHT') {
+      actions.push({
+        label: '清零表头运费',
+        variant: 'primary',
+        apply: () => {
+          updateHeader('freight', 0);
+          onNotify('已清零 CFR 表头重复运费', 'success');
+        },
+      });
+      return actions;
+    }
+
+    // 13. 明细净重之和 != 表头净重
     if (issue.code === 'WT_ITEMS_NET_MISMATCH') {
-      const sumNet = Math.round(
-        dec.items.reduce((s, it) => s + (Number(it.netWeight) || 0), 0) * 100
-      ) / 100;
+      const sumNet =
+        Math.round(dec.items.reduce((s, it) => s + (Number(it.netWeight) || 0), 0) * 100) / 100;
       if (sumNet > 0) {
-        return {
-          label: `一键同步表头净重为 ${sumNet} KG`,
+        actions.push({
+          label: `同步表头净重为 ${sumNet} KG`,
+          variant: 'primary',
           apply: () => {
             updateHeader('netWeight', sumNet);
             onNotify(`已将表头净重同步为明细合计 ${sumNet} KG`, 'success');
           },
-        };
+        });
       }
+      return actions;
     }
+
+    // 14. 单价 × 数量 ≠ 总价
     if (issue.code.startsWith('ITEM_AMT_MISMATCH_')) {
       const idx = Number(issue.code.replace('ITEM_AMT_MISMATCH_', ''));
       const target = dec.items[idx];
       if (target && target.qty > 0 && target.unitPrice > 0) {
         const expected = Math.round((target.qty * target.unitPrice + Number.EPSILON) * 100) / 100;
-        return {
-          label: `按单价×数量修正总价为 ${expected}`,
+        actions.push({
+          label: `修正总价为 ${expected}`,
+          variant: 'primary',
           apply: () => {
             updateItem(idx, { totalPrice: expected });
             onNotify(`已将第 ${idx + 1} 项总价修正为 ${expected}`, 'success');
           },
-        };
+        });
       }
+      return actions;
     }
-    return null;
+
+    // 15. 缺 HS 编码 / 格式不对 → 直接打开 HS 速选弹窗
+    if (issue.code.startsWith('ITEM_HS_MISSING_') || issue.code.startsWith('ITEM_HS_FORMAT_')) {
+      const idx = Number(issue.code.replace(/^ITEM_HS_(MISSING|FORMAT)_/, ''));
+      const target = dec.items[idx];
+      if (target) {
+        actions.push({
+          label: '去选 10 位 HS 编码',
+          variant: 'primary',
+          apply: () => {
+            setHsPickerQuery(target.name || '');
+            setHsPickerIndex(idx);
+          },
+        });
+      }
+      return actions;
+    }
+
+    // 16. 规范申报要素问题（含 AI 提示的要素不全）→ 直接打开要素结构化拼装助手
+    if (
+      issue.code.startsWith('ITEM_SPEC_') ||
+      (issue.source === 'ai' && issue.fieldPath?.endsWith('.specModel'))
+    ) {
+      const match = issue.fieldPath?.match(/^item\.(\d+)\.specModel$/);
+      const idx = match ? Number(match[1]) : issue.itemNo ? issue.itemNo - 1 : -1;
+      if (idx >= 0 && dec.items[idx]) {
+        actions.push({
+          label: '打开要素拼装助手',
+          variant: 'primary',
+          apply: () => setSpecModalIndex(idx),
+        });
+      }
+      return actions;
+    }
+
+    return actions;
   };
 
   const persistDeclarationSilently = async (nextDec: Declaration) => {
@@ -1979,7 +2342,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                     : auditFilter === 'warning'
                       ? '仅黄灯预警'
                       : '仅蓝灯建议'}
-                  （{visibleIssues.length}/{combinedIssues.length}）
+                  （{visibleIssues.length}/{activeIssues.length}）
                 </span>
                 <button
                   type="button"
@@ -1989,9 +2352,9 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                   显示全部
                 </button>
               </div>
-            ) : combinedIssues.length > 0 ? (
+            ) : activeIssues.length > 0 ? (
               <div className="text-xs text-slate-600 text-center">
-                点击上方红/黄/蓝色块可快速筛选对应项
+                点击色块按级别筛选 · 点「教我怎么改」由老师傅带改
               </div>
             ) : null}
           </div>
@@ -2023,10 +2386,12 @@ export const Workspace: React.FC<WorkspaceProps> = ({
               </div>
             )}
 
-            {combinedIssues.length === 0 ? (
+            {activeIssues.length === 0 ? (
               <div className="p-6 text-center space-y-2 bg-emerald-50/70 rounded-xl border border-emerald-200">
                 <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto" />
-                <div className="text-sm font-semibold text-emerald-900">全部硬规则审单通过！</div>
+                <div className="text-sm font-semibold text-emerald-900">
+                  {ackedIssues.length > 0 ? '全部表内红灯已清零，备证也已核实！' : '全部硬规则审单通过！'}
+                </div>
                 <p className="text-xs text-emerald-700">
                   单单数据一致、权重金额合规，可打开单一窗口照抄底稿直接录单或预览草单确认。
                 </p>
@@ -2040,7 +2405,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                   onClick={() => setAuditFilter('all')}
                   className="text-xs font-semibold text-blue-700 hover:underline"
                 >
-                  查看全部 {combinedIssues.length} 条审单提示 →
+                  查看全部 {activeIssues.length} 条待处理审单提示 →
                 </button>
               </div>
             ) : (
@@ -2063,13 +2428,14 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                           icon: <Info className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />,
                           badge: 'bg-sky-100 text-sky-800',
                         };
-                const quickFix = getQuickFixForIssue(issue);
+                const quickActions = getQuickActionsForIssue(issue);
+                const isEvidenceReminder = isEvidenceReminderIssue(issue);
 
                 return (
                   <div
                     key={issue.id}
                     onClick={() => locateField(issue.fieldPath)}
-                    className={`rounded-xl border p-3 space-y-1.5 transition-colors ${style.box} ${
+                    className={`rounded-xl border p-3 space-y-2 transition-colors ${style.box} ${
                       issue.fieldPath ? 'cursor-pointer' : ''
                     }`}
                   >
@@ -2091,22 +2457,79 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                             </span>
                           </div>
                         </div>
-                        <p className="text-xs text-slate-700 mt-1 leading-relaxed">{issue.message}</p>
-                        <p className="text-xs text-slate-600 mt-1 bg-white/80 rounded p-1.5 border border-slate-200/60">
+
+                        {/* 明确标清性质：须改表内数据 vs 现场备证提醒 */}
+                        <div className="mt-1">
+                          <span
+                            className={`inline-block text-xs px-1.5 py-0.5 rounded font-medium ${
+                              isEvidenceReminder
+                                ? 'bg-slate-200/80 text-slate-700'
+                                : 'bg-white/90 border border-slate-200/80 text-slate-800'
+                            }`}
+                          >
+                            {isEvidenceReminder
+                              ? '现场备证提醒（核实备齐后可点下方收起）'
+                              : '须修改报关单表内数据'}
+                          </span>
+                        </div>
+
+                        <p className="text-xs text-slate-700 mt-1.5 leading-relaxed">{issue.message}</p>
+                        <p className="text-xs text-slate-600 mt-1 bg-white/85 rounded p-1.5 border border-slate-200/60 leading-relaxed">
                           💡 {issue.suggestion}
                         </p>
-                        <div className="flex flex-wrap items-center justify-between gap-2 mt-1.5">
-                          {quickFix ? (
+
+                        {/* 快捷操作按钮行 */}
+                        {(quickActions.length > 0 || isEvidenceReminder) && (
+                          <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                            {quickActions.map((act, aIdx) => (
+                              <button
+                                key={aIdx}
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  act.apply();
+                                }}
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold shadow-xs transition-colors ${
+                                  act.variant === 'secondary'
+                                    ? 'bg-white hover:bg-slate-100 text-slate-800 border border-slate-300'
+                                    : 'bg-[#0f294a] hover:bg-blue-900 text-white!'
+                                }`}
+                              >
+                                <Wand2 className="w-3 h-3" />
+                                {act.label}
+                              </button>
+                            ))}
+
+                            {isEvidenceReminder && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleAckIssue(issue);
+                                  onNotify('已标记为「已核实备齐」，可在下方折叠栏随时撤销', 'success');
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white! text-xs font-semibold shadow-xs transition-colors"
+                              >
+                                <Check className="w-3 h-3" />
+                                已核实备齐
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        {/* 底部辅助操作：教我怎么改 + 定位出错字段 */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 mt-2 pt-1.5 border-t border-slate-200/60">
+                          {onAskMentor ? (
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                quickFix.apply();
+                                handleAskMentorForIssue(issue);
                               }}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0f294a] hover:bg-blue-900 text-white! text-xs font-semibold shadow-xs"
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-700 hover:text-indigo-900 hover:underline"
                             >
-                              <Wand2 className="w-3 h-3" />
-                              {quickFix.label}
+                              <MessageCircleQuestion className="w-3.5 h-3.5" />
+                              教我怎么改
                             </button>
                           ) : (
                             <span />
@@ -2122,6 +2545,48 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                   </div>
                 );
               })
+            )}
+
+            {/* 已核实备齐的备证提醒折叠归档栏 */}
+            {ackedIssues.length > 0 && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowAckedList((v) => !v)}
+                  className="w-full px-3 py-2 flex items-center justify-between text-xs font-semibold text-emerald-900 hover:bg-emerald-100/50 transition-colors"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                    已核实备齐（{ackedIssues.length} 项）
+                  </span>
+                  {showAckedList ? (
+                    <ChevronUp className="w-4 h-4 text-emerald-700" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 text-emerald-700" />
+                  )}
+                </button>
+                {showAckedList && (
+                  <div className="px-3 pb-2.5 space-y-1.5 border-t border-emerald-200/70 pt-2">
+                    {ackedIssues.map((issue) => (
+                      <div
+                        key={issue.id}
+                        className="flex items-start justify-between gap-2 bg-white rounded-lg p-2 border border-emerald-100 text-xs"
+                      >
+                        <span className="text-slate-700 leading-snug">
+                          {issue.title.replace(/^\[AI复核\]\s*/i, '')}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => toggleAckIssue(issue)}
+                          className="text-blue-700 hover:underline font-medium shrink-0"
+                        >
+                          撤销
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             )}
           </div>
         </aside>
