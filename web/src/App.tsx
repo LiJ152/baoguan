@@ -1,8 +1,7 @@
-﻿import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
+﻿import React, { Suspense, lazy, useEffect, useState } from 'react';
 import {
   GraduationCap,
   BookOpenCheck,
-  Wrench,
   Settings as SettingsIcon,
   CheckCircle2,
   AlertCircle,
@@ -10,8 +9,16 @@ import {
   Shield,
   User as UserIcon,
   LogOut,
-  ChevronDown,
   Loader2,
+  FileSpreadsheet,
+  Search,
+  Calculator,
+  Zap,
+  ShieldAlert,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Menu,
+  X,
 } from 'lucide-react';
 import {
   AppSettings,
@@ -88,8 +95,8 @@ export const App: React.FC = () => {
   const [bootstrap, setBootstrap] = useState<AuthBootstrapState | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [currentUser, setCurrentUser] = useState<PublicUser | null>(null);
-  const [userMenuOpen, setUserMenuOpen] = useState(false);
-  const userMenuRef = useRef<HTMLDivElement | null>(null);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const [tab, setTab] = useState<NavTab>('map');
   const [toolSubTab, setToolSubTab] = useState<ToolSubTab>('free_dashboard');
@@ -162,16 +169,16 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('tg-auth-expired', handler);
   }, []);
 
-  // 点击页面外部关闭右上角个人菜单
+  // 进入宽屏实操台（真单工作台 / 双屏练单台）时自动折叠侧边栏，返回常规页自动展开
+  const isWideWorkspace =
+    tab === 'free_workspace' ||
+    tab === 'training' ||
+    tab === 'custom_lesson' ||
+    tab === 'random_drill';
+
   useEffect(() => {
-    const onDocClick = (e: MouseEvent) => {
-      if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) {
-        setUserMenuOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
-  }, []);
+    setSidebarCollapsed(isWideWorkspace);
+  }, [isWideWorkspace]);
 
   // 登录后拉取设置与共享 HS 库
   useEffect(() => {
@@ -195,7 +202,7 @@ export const App: React.FC = () => {
   };
 
   const handleLogout = async () => {
-    setUserMenuOpen(false);
+    setMobileNavOpen(false);
     try {
       await api.logout();
     } catch {
@@ -303,173 +310,378 @@ export const App: React.FC = () => {
   const isAdmin = currentUser.role === 'admin';
   const aiConfigured = Boolean(settings?.aiConfigured || settings?.ai?.apiKey?.trim());
 
-  const navItems = [
+  interface SidebarNavItem {
+    key: string;
+    label: string;
+    shortTip: string;
+    icon: React.ComponentType<{ className?: string }>;
+    active: boolean;
+    onClick: () => void;
+  }
+
+  interface SidebarNavGroup {
+    title: string;
+    items: SidebarNavItem[];
+  }
+
+  const navigateAndCloseMobile = (fn: () => void) => {
+    fn();
+    setMobileNavOpen(false);
+  };
+
+  const navGroups: SidebarNavGroup[] = [
     {
-      id: 'map',
-      label: '首页 · 练单',
-      icon: GraduationCap,
-      activeIds: ['map', 'training', 'custom_lesson', 'random_drill', 'hs_quiz', 'crisis_drill'],
+      title: '办单实战',
+      items: [
+        {
+          key: 'free_dashboard',
+          label: '真单台账 · 识单',
+          shortTip: '真单台账 · AI 识单与照抄底稿',
+          icon: FileSpreadsheet,
+          active: (tab === 'tools' && toolSubTab === 'free_dashboard') || tab === 'free_workspace',
+          onClick: () =>
+            navigateAndCloseMobile(() => {
+              setToolSubTab('free_dashboard');
+              setTab('tools');
+              refreshHs();
+            }),
+        },
+        {
+          key: 'hs',
+          label: '2026 HS 税则库',
+          shortTip: '2026 全量 HS 税则与公司库',
+          icon: Search,
+          active: tab === 'tools' && toolSubTab === 'hs',
+          onClick: () =>
+            navigateAndCloseMobile(() => {
+              setToolSubTab('hs');
+              setTab('tools');
+              refreshHs();
+            }),
+        },
+        {
+          key: 'tax',
+          label: '税费秒算器',
+          shortTip: '关税 / 增值税 / 完税价格秒算器',
+          icon: Calculator,
+          active: tab === 'tools' && toolSubTab === 'tax',
+          onClick: () =>
+            navigateAndCloseMobile(() => {
+              setToolSubTab('tax');
+              setTab('tools');
+            }),
+        },
+      ],
     },
     {
-      id: 'tools',
-      label: '传真单 · 审单',
-      icon: Wrench,
-      activeIds: ['tools', 'free_workspace'],
+      title: '新手实训',
+      items: [
+        {
+          key: 'map',
+          label: '8 关阶梯实训',
+          shortTip: '8 关阶梯实训与随机题库',
+          icon: GraduationCap,
+          active:
+            tab === 'map' ||
+            tab === 'training' ||
+            tab === 'custom_lesson' ||
+            tab === 'random_drill',
+          onClick: () => navigateAndCloseMobile(() => setTab('map')),
+        },
+        {
+          key: 'hs_quiz',
+          label: 'HS 归类快训营',
+          shortTip: 'HS 归类限时快训营',
+          icon: Zap,
+          active: tab === 'hs_quiz',
+          onClick: () => navigateAndCloseMobile(() => setTab('hs_quiz')),
+        },
+        {
+          key: 'crisis_drill',
+          label: '口岸应急演练',
+          shortTip: '查验 / 退单 / 改单口岸应急演练',
+          icon: ShieldAlert,
+          active: tab === 'crisis_drill',
+          onClick: () => navigateAndCloseMobile(() => setTab('crisis_drill')),
+        },
+        {
+          key: 'knowledge',
+          label: '查词与错题本',
+          shortTip: '报关流程、外贸词典与错题本',
+          icon: BookOpenCheck,
+          active: tab === 'knowledge',
+          onClick: () => navigateAndCloseMobile(() => setTab('knowledge')),
+        },
+      ],
     },
     {
-      id: 'knowledge',
-      label: '查词与错题',
-      icon: BookOpenCheck,
-      activeIds: ['knowledge'],
+      title: '系统与管理',
+      items: [
+        ...(isAdmin
+          ? [
+              {
+                key: 'admin',
+                label: '团队管理',
+                shortTip: '团队账号与 AI 额度管理',
+                icon: Shield,
+                active: tab === 'admin',
+                onClick: () => navigateAndCloseMobile(() => setTab('admin')),
+              },
+            ]
+          : []),
+        {
+          key: 'settings',
+          label: isAdmin ? 'AI 与系统设置' : 'AI 状态与档案',
+          shortTip: isAdmin ? 'AI 模型配置与常用企业档案' : 'AI 状态与常用企业档案',
+          icon: SettingsIcon,
+          active: tab === 'settings',
+          onClick: () => navigateAndCloseMobile(() => setTab('settings')),
+        },
+      ],
     },
-    ...(isAdmin
-      ? [
-          {
-            id: 'admin',
-            label: '团队管理',
-            icon: Shield,
-            activeIds: ['admin'],
-          },
-        ]
-      : []),
   ];
 
-  return (
-    <div className="min-h-screen flex flex-col bg-[#eef2f7] text-slate-900">
-      {/* 深海蓝顶栏 */}
-      <header className="h-15 bg-gradient-to-r from-[#0b1f3a] via-[#102a4c] to-[#13335c] text-white px-6 flex items-center justify-between shrink-0 sticky top-0 z-30 shadow-md">
-        <div className="flex items-center gap-6 sm:gap-8">
-          <button
-            onClick={() => setTab('map')}
-            className="flex items-center gap-2.5 text-left group"
-          >
-            <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-blue-400 to-blue-600 flex items-center justify-center shadow-sm ring-1 ring-white/20">
-              <GraduationCap className="w-4.5 h-4.5 text-white" />
-            </div>
-            <div>
-              <div className="font-bold text-base tracking-wide leading-tight text-white">通关学院</div>
-              <div className="text-xs text-blue-100 leading-tight">报关新手实训平台</div>
-            </div>
-          </button>
-
-          <nav className="flex items-center gap-1.5">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const active = item.activeIds.includes(tab);
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => {
-                    setTab(item.id as NavTab);
-                    if (item.id === 'tools') refreshHs();
-                  }}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition-colors duration-100 ${
-                    active
-                      ? 'bg-white/20 text-white! shadow-inner ring-1 ring-white/25'
-                      : 'text-blue-100 hover:text-white hover:bg-white/10'
-                  }`}
-                >
-                  <Icon className="w-4 h-4" />
-                  {item.label}
-                </button>
-              );
-            })}
-          </nav>
-        </div>
-
-        {/* 右侧极简用户菜单 */}
-        <div className="relative" ref={userMenuRef}>
-          <button
-            type="button"
-            onClick={() => setUserMenuOpen((v) => !v)}
-            className="inline-flex items-center gap-2.5 pl-1.5 pr-3 py-1 rounded-xl bg-white/10 hover:bg-white/18 border border-white/15 transition-colors"
-            title={aiConfigured ? `AI 已就绪：${settings?.ai.model}` : '账号与系统设置'}
-          >
-            <div
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-white font-bold text-xs shadow-xs"
-              style={{ backgroundColor: currentUser.avatarColor }}
-            >
-              {(currentUser.displayName || currentUser.username).slice(0, 1).toUpperCase()}
-            </div>
-            <div className="text-left hidden sm:block leading-tight">
-              <div className="text-xs font-semibold text-white flex items-center gap-1.5">
-                <span className="max-w-[96px] truncate">{currentUser.displayName}</span>
-                <span
-                  className={`w-2 h-2 rounded-full ${aiConfigured ? 'bg-emerald-400' : 'bg-amber-300'}`}
-                  title={aiConfigured ? '在线 AI 已连通' : '演示模式'}
-                />
+  const renderSidebarContent = (collapsed: boolean, isMobile = false) => (
+    <div className="flex flex-col h-full select-none">
+      {/* 品牌与智能折叠按钮 */}
+      <div
+        className={`flex items-center border-b border-white/10 shrink-0 ${
+          collapsed ? 'flex-col gap-2 py-3 px-2' : 'justify-between px-4 py-3.5'
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => navigateAndCloseMobile(() => setTab('map'))}
+          title="返回通关学院首页"
+          className={`flex items-center gap-2.5 text-left min-w-0 ${collapsed ? 'justify-center' : ''}`}
+        >
+          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-blue-400 to-blue-600 flex items-center justify-center shadow-sm ring-1 ring-white/20 shrink-0">
+            <GraduationCap className="w-4.5 h-4.5 text-white" />
+          </div>
+          {!collapsed && (
+            <div className="min-w-0">
+              <div className="font-bold text-base tracking-wide leading-tight text-white truncate">
+                通关学院
               </div>
-              <div className="text-[11px] text-blue-100/90">
-                {isAdmin ? '管理员' : currentUser.department || '学员'}
+              <div className="text-xs text-blue-100/90 leading-tight truncate">
+                报关实战与实训平台
               </div>
-            </div>
-            <ChevronDown className="w-3.5 h-3.5 text-blue-100" />
-          </button>
-
-          {userMenuOpen && (
-            <div className="absolute right-0 mt-2 w-56 bg-white rounded-2xl shadow-xl border border-slate-200 py-1.5 z-50 text-slate-800">
-              <div className="px-3.5 py-2.5 border-b border-slate-100">
-                <div className="text-sm font-bold text-slate-900 truncate">{currentUser.displayName}</div>
-                <div className="text-xs text-slate-600 truncate">
-                  @{currentUser.username} · {isAdmin ? '管理员' : '普通学员'}
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setUserMenuOpen(false);
-                  setTab('profile');
-                }}
-                className="w-full px-3.5 py-2.5 text-left text-sm hover:bg-slate-50 flex items-center gap-2.5 text-slate-800 font-medium"
-              >
-                <UserIcon className="w-4 h-4 text-blue-600" />
-                个人中心与安全
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setUserMenuOpen(false);
-                  setTab('settings');
-                }}
-                className="w-full px-3.5 py-2.5 text-left text-sm hover:bg-slate-50 flex items-center gap-2.5 text-slate-800 font-medium"
-              >
-                <SettingsIcon className="w-4 h-4 text-indigo-600" />
-                {isAdmin ? '系统与 AI 密钥配置' : 'AI 状态与常用档案'}
-              </button>
-
-              {isAdmin && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUserMenuOpen(false);
-                    setTab('admin');
-                  }}
-                  className="w-full px-3.5 py-2.5 text-left text-sm hover:bg-slate-50 flex items-center gap-2.5 text-slate-800 font-medium"
-                >
-                  <Shield className="w-4 h-4 text-emerald-600" />
-                  团队管理控制台
-                </button>
-              )}
-
-              <div className="my-1 border-t border-slate-100" />
-
-              <button
-                type="button"
-                onClick={() => void handleLogout()}
-                className="w-full px-3.5 py-2.5 text-left text-sm hover:bg-red-50 flex items-center gap-2.5 text-red-700 font-semibold"
-              >
-                <LogOut className="w-4 h-4" />
-                退出登录
-              </button>
             </div>
           )}
-        </div>
+        </button>
+
+        {isMobile ? (
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(false)}
+            aria-label="关闭侧边导航"
+            className="p-1.5 rounded-lg text-blue-100 hover:text-white hover:bg-white/10 transition-colors"
+          >
+            <X className="w-4.5 h-4.5" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed((v) => !v)}
+            aria-label={collapsed ? '展开侧边栏' : '收起侧边栏'}
+            title={
+              collapsed
+                ? '展开侧边导航栏（工作台自动收起以留出宽屏）'
+                : '收起侧边导航栏为极细图标条'
+            }
+            className="p-1.5 rounded-lg text-blue-100 hover:text-white hover:bg-white/12 transition-colors shrink-0"
+          >
+            {collapsed ? (
+              <PanelLeftOpen className="w-4 h-4" />
+            ) : (
+              <PanelLeftClose className="w-4 h-4" />
+            )}
+          </button>
+        )}
+      </div>
+
+      {/* 一级分组导航区 */}
+      <nav className="flex-1 overflow-y-auto py-3 px-2.5 space-y-4">
+        {navGroups.map((group, groupIdx) => (
+          <div key={group.title}>
+            {!collapsed ? (
+              <div className="px-2.5 mb-1.5 text-xs font-semibold tracking-wide text-blue-200/80">
+                {group.title}
+              </div>
+            ) : (
+              groupIdx > 0 && <div className="border-t border-white/12 my-2 mx-1.5" />
+            )}
+            <div className="space-y-1">
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={item.onClick}
+                    title={item.shortTip}
+                    aria-label={item.label}
+                    className={`w-full flex items-center rounded-xl text-sm transition-colors duration-100 ${
+                      collapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2.5'
+                    } ${
+                      item.active
+                        ? 'bg-blue-500 text-white! font-semibold shadow-sm ring-1 ring-white/25'
+                        : 'text-blue-100 hover:text-white hover:bg-white/10 font-medium'
+                    }`}
+                  >
+                    <Icon className="w-4.5 h-4.5 shrink-0" />
+                    {!collapsed && <span className="truncate">{item.label}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </nav>
+
+      {/* 底部个人中心、AI 状态与退出 */}
+      <div className="border-t border-white/10 p-2.5 shrink-0 space-y-1.5">
+        {!collapsed ? (
+          <>
+            <button
+              type="button"
+              onClick={() => navigateAndCloseMobile(() => setTab('profile'))}
+              title="个人中心与账号安全"
+              className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors ${
+                tab === 'profile'
+                  ? 'bg-white/20 text-white! ring-1 ring-white/25'
+                  : 'bg-white/8 hover:bg-white/14 text-white'
+              }`}
+            >
+              <div className="relative shrink-0">
+                <div
+                  className="w-8 h-8 rounded-lg flex items-center justify-center text-white font-bold text-xs shadow-xs"
+                  style={{ backgroundColor: currentUser.avatarColor }}
+                >
+                  {(currentUser.displayName || currentUser.username).slice(0, 1).toUpperCase()}
+                </div>
+                <span
+                  className={`absolute -right-0.5 -bottom-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-[#0f2644] ${
+                    aiConfigured ? 'bg-emerald-400' : 'bg-amber-300'
+                  }`}
+                  title={aiConfigured ? `AI 已连通：${settings?.ai.model || '在线模型'}` : '当前为演示模式'}
+                />
+              </div>
+              <div className="min-w-0 flex-1 leading-tight">
+                <div className="text-xs font-semibold text-white truncate">
+                  {currentUser.displayName}
+                </div>
+                <div className="text-xs text-blue-100/85 truncate mt-0.5">
+                  {isAdmin ? '管理员' : currentUser.department || '学员'} ·{' '}
+                  {aiConfigured ? 'AI 在线' : '演示模式'}
+                </div>
+              </div>
+              <UserIcon className="w-4 h-4 text-blue-100 shrink-0" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium text-blue-100 hover:text-white hover:bg-red-500/25 transition-colors"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              退出登录
+            </button>
+          </>
+        ) : (
+          <div className="flex flex-col items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => navigateAndCloseMobile(() => setTab('profile'))}
+              title={`个人中心：${currentUser.displayName}（${aiConfigured ? 'AI 在线' : '演示模式'}）`}
+              aria-label="个人中心"
+              className={`relative p-1 rounded-xl transition-colors ${
+                tab === 'profile' ? 'ring-2 ring-blue-300 bg-white/15' : 'hover:bg-white/10'
+              }`}
+            >
+              <div
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-white font-bold text-xs shadow-xs"
+                style={{ backgroundColor: currentUser.avatarColor }}
+              >
+                {(currentUser.displayName || currentUser.username).slice(0, 1).toUpperCase()}
+              </div>
+              <span
+                className={`absolute right-0.5 bottom-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-[#0f2644] ${
+                  aiConfigured ? 'bg-emerald-400' : 'bg-amber-300'
+                }`}
+              />
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              title="退出登录"
+              aria-label="退出登录"
+              className="p-2 rounded-xl text-blue-100 hover:text-white hover:bg-red-500/25 transition-colors"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen flex flex-col md:flex-row bg-[#eef2f7] text-slate-900">
+      {/* 移动端极简顶栏（仅小屏显示，呼出抽屉） */}
+      <header className="md:hidden h-13 bg-gradient-to-r from-[#0b1f3a] via-[#102a4c] to-[#13335c] text-white px-4 flex items-center justify-between shrink-0 sticky top-0 z-30 shadow-md">
+        <button
+          type="button"
+          onClick={() => setMobileNavOpen(true)}
+          aria-label="打开导航菜单"
+          className="p-1.5 rounded-lg text-blue-100 hover:text-white hover:bg-white/10"
+        >
+          <Menu className="w-5 h-5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('map')}
+          className="flex items-center gap-2 font-bold text-sm text-white"
+        >
+          <GraduationCap className="w-4.5 h-4.5 text-blue-300" />
+          通关学院
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('profile')}
+          aria-label="个人中心"
+          className="w-7 h-7 rounded-lg flex items-center justify-center text-white font-bold text-xs"
+          style={{ backgroundColor: currentUser.avatarColor }}
+        >
+          {(currentUser.displayName || currentUser.username).slice(0, 1).toUpperCase()}
+        </button>
       </header>
 
-      {/* 页面内容区（非首屏重型模块按需懒加载） */}
-      <div className="flex-1">
+      {/* 移动端滑出侧边抽屉 */}
+      {mobileNavOpen && (
+        <div className="md:hidden fixed inset-0 z-50 flex">
+          <div
+            className="fixed inset-0 bg-slate-950/50 backdrop-blur-[1px]"
+            onClick={() => setMobileNavOpen(false)}
+          />
+          <aside className="relative w-64 max-w-[82vw] h-full bg-gradient-to-b from-[#0b1f3a] via-[#102a4c] to-[#0e2442] text-white shadow-2xl z-10">
+            {renderSidebarContent(false, true)}
+          </aside>
+        </div>
+      )}
+
+      {/* 桌面端智能自动折叠左侧导航栏 */}
+      <aside
+        data-sidebar-state={sidebarCollapsed ? 'collapsed' : 'expanded'}
+        className={`hidden md:flex flex-col shrink-0 sticky top-0 h-screen bg-gradient-to-b from-[#0b1f3a] via-[#102a4c] to-[#0e2442] text-white border-r border-white/10 shadow-lg z-30 transition-[width] duration-200 ${
+          sidebarCollapsed ? 'w-16' : 'w-56'
+        }`}
+      >
+        {renderSidebarContent(sidebarCollapsed, false)}
+      </aside>
+
+      {/* 页面主内容区（min-w-0 严格防止宽表/三栏横向溢出） */}
+      <main className="flex-1 min-w-0">
         <Suspense fallback={<PageChunkFallback />}>
         {tab === 'map' && (
           <LearningMap
@@ -553,33 +765,7 @@ export const App: React.FC = () => {
         )}
 
         {tab === 'tools' && (
-          <div>
-            {/* 实用工具内部分段切换条 */}
-            <div className="bg-white border-b border-slate-200/80 px-6 py-2.5">
-              <div className="max-w-7xl mx-auto flex items-center gap-2">
-                {[
-                  { id: 'free_dashboard', label: '我的真单台账（上传识别 & 审单）' },
-                  { id: 'hs', label: 'HS 归类库' },
-                  { id: 'tax', label: '税费秒算器' },
-                ].map((sub) => (
-                  <button
-                    key={sub.id}
-                    onClick={() => {
-                      setToolSubTab(sub.id as ToolSubTab);
-                      if (sub.id === 'hs') refreshHs();
-                    }}
-                    className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                      toolSubTab === sub.id
-                        ? 'bg-slate-900 text-white!'
-                        : 'text-slate-600 hover:bg-slate-100'
-                    }`}
-                  >
-                    {sub.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
+          <>
             {toolSubTab === 'hs' && (
               <HsAssistant
                 isAdmin={isAdmin}
@@ -601,7 +787,7 @@ export const App: React.FC = () => {
                 onNotify={notify}
               />
             )}
-          </div>
+          </>
         )}
 
         {tab === 'free_workspace' && activeDecId && (
@@ -648,7 +834,7 @@ export const App: React.FC = () => {
           />
         )}
         </Suspense>
-      </div>
+      </main>
 
       {/* 随身报关老师傅抽屉：仅在学习与报关业务页展示，管理/个人/设置页自动收起防遮挡 */}
       {tab !== 'admin' && tab !== 'profile' && tab !== 'settings' && (
