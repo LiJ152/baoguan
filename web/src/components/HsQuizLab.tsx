@@ -1,6 +1,5 @@
 ﻿import React, { useEffect, useState } from 'react';
 import {
-  ArrowLeft,
   ArrowRight,
   CheckCircle2,
   XCircle,
@@ -100,29 +99,20 @@ export const HsQuizLab: React.FC<HsQuizLabProps> = ({
   };
 
   return (
-    <div className="max-w-4xl mx-auto px-5 py-7 space-y-6">
+    <div className="max-w-5xl mx-auto px-6 py-6 space-y-5 pb-20">
       {/* 顶部栏 */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={onBackToMap}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            <ArrowLeft className="w-4 h-4" /> 返回学习地图
-          </button>
-          <div>
-            <h1 className="text-lg font-bold text-slate-900">HS 商品归类快训营</h1>
-            <p className="text-xs text-slate-600">
-              3 分钟攻克报关员最难关——看英文品名与技术参数选 10 位税号，即选即看《归类总规则》拆解
-            </p>
-          </div>
+      <div className="bg-white rounded-2xl border border-slate-200 px-5 py-4 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+        <div>
+          <h1 className="text-lg font-bold text-slate-950">HS 商品归类快训营</h1>
+          <p className="text-xs text-slate-600 mt-1">
+            3 分钟攻克报关员最难关——看英文品名与技术参数选 10 位税号，即选即看《归类总规则》拆解
+          </p>
         </div>
 
         <button
           type="button"
           onClick={() => void loadQuiz(topic)}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-100"
         >
           <RotateCcw className="w-3.5 h-3.5" /> 换一组题
         </button>
@@ -383,7 +373,7 @@ export const HsQuizLab: React.FC<HsQuizLabProps> = ({
                     <button
                       type="button"
                       onClick={() => setCurrentIdx((i) => i + 1)}
-                      className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#0f294a] hover:bg-blue-900 text-white text-xs font-bold"
+                      className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#0f294a] hover:bg-blue-900 text-white! text-xs font-bold"
                     >
                       下一题 <ArrowRight className="w-4 h-4" />
                     </button>

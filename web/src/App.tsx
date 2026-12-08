@@ -838,7 +838,14 @@ export const App: React.FC = () => {
 
       {/* 随身报关老师傅抽屉：仅在学习与报关业务页展示，管理/个人/设置页自动收起防遮挡 */}
       {tab !== 'admin' && tab !== 'profile' && tab !== 'settings' && (
-        <MentorDrawer context={tab === 'training' || tab === 'random_drill' ? mentorContext : undefined} />
+        <MentorDrawer
+          context={tab === 'training' || tab === 'random_drill' ? mentorContext : undefined}
+          buttonOffsetClass={
+            tab === 'training' || tab === 'custom_lesson' || tab === 'random_drill'
+              ? 'bottom-16 right-5'
+              : 'bottom-4 right-4'
+          }
+        />
       )}
 
       {/* 轻量 Toast 提示 */}

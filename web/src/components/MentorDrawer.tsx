@@ -8,6 +8,7 @@ interface MentorDrawerProps {
     briefing?: string;
     currentSummary?: string;
   };
+  buttonOffsetClass?: string;
 }
 
 interface ChatMessage {
@@ -22,7 +23,10 @@ const QUICK_QUESTIONS = [
   '天然木箱和锂电池分别要备什么？',
 ];
 
-export const MentorDrawer: React.FC<MentorDrawerProps> = ({ context }) => {
+export const MentorDrawer: React.FC<MentorDrawerProps> = ({
+  context,
+  buttonOffsetClass = 'bottom-5 right-5',
+}) => {
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -54,11 +58,11 @@ export const MentorDrawer: React.FC<MentorDrawerProps> = ({ context }) => {
 
   return (
     <>
-      {/* 右下角轻巧悬浮呼出按钮（避开底部操作条） */}
+      {/* 右下角轻巧悬浮呼出按钮（按页面自动避让底部操作条） */}
       {!open && (
         <button
           onClick={() => setOpen(true)}
-          className="fixed bottom-16 right-5 z-40 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white hover:bg-blue-50 text-slate-700 hover:text-blue-700 text-xs font-semibold shadow-md border border-slate-200 transition-all"
+          className={`fixed ${buttonOffsetClass} z-40 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/95 backdrop-blur-xs hover:bg-blue-50 text-slate-800 hover:text-blue-700 text-xs font-semibold shadow-md border border-slate-200 transition-all`}
         >
           <GraduationCap className="w-4 h-4 text-blue-600" />
           问老师傅

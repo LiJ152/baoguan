@@ -9,6 +9,7 @@ import {
   normalizePackageType,
 } from '../../../shared/types/index.js';
 import { TrainingLesson } from '../../../shared/types/training.js';
+import { runDeclarationAudit } from '../../../shared/rules/auditEngine.js';
 import { ParsedFileContent } from '../parser/fileParser.js';
 
 export interface AiHsSuggestion {
@@ -736,6 +737,99 @@ export async function suggestHsWithAi(
   };
 }
 
+export function filterAndDedupAiIssues(
+  rawIssues: Array<{
+    severity?: 'error' | 'warning' | 'info';
+    category?: AuditIssue['category'];
+    title?: string;
+    message?: string;
+    suggestion?: string;
+    itemNo?: number;
+    fieldPath?: string;
+  }>,
+  ruleIssues: AuditIssue[],
+  declaration: Declaration
+): AuditIssue[] {
+  const ruleCodes = new Set(ruleIssues.map((r) => r.code));
+  const hasRuleCodePrefix = (prefix: string) =>
+    Array.from(ruleCodes).some((c) => c.startsWith(prefix));
+
+  const seenKeys = new Set<string>();
+  const cleaned: AuditIssue[] = [];
+
+  for (const item of rawIssues) {
+    const title = (item.title || '语义合规提醒').replace(/^\[AI复核\]\s*/i, '').trim();
+    const message = (item.message || '').trim();
+    const suggestion = (item.suggestion || '请人工复核确认。').trim();
+    const combined = `${title} ${message} ${suggestion}`;
+
+    // 1. 严防大模型业务幻觉：进口单规格型号填「3:不适用于进口报关单」是海关单一窗口官方标准填法，绝非错误
+    if (
+      declaration.direction === 'import' &&
+      /不适用于进口报关单|3:不适用/.test(combined) &&
+      /(矛盾|冲突|删除|错误|不规范|不符合)/.test(combined)
+    ) {
+      continue;
+    }
+
+    // 2. 与本地硬规则严格去重：本地已经提示过的同主题问题不再重复轰炸
+    if (
+      (hasRuleCodePrefix('INCOTERM_IMP_') && /(保费|保险费|运费)/.test(combined) && /(FOB|CFR|EXW|FCA|CIF)/i.test(combined)) ||
+      (hasRuleCodePrefix('HDR_WOOD_NO_IPPC') && /(木箱|木质包装|IPPC|熏蒸)/i.test(combined)) ||
+      (hasRuleCodePrefix('CC_GW_') && /毛重/.test(combined) && /(不一致|箱单|提单|提运单)/.test(combined)) ||
+      (hasRuleCodePrefix('CC_NW_') && /净重/.test(combined) && /(不一致|箱单|提单|提运单)/.test(combined)) ||
+      (hasRuleCodePrefix('CC_PKG_') && /件数/.test(combined) && /(不一致|箱单|提单|提运单)/.test(combined)) ||
+      (hasRuleCodePrefix('CC_INVOICE_AMOUNT') && /(总价|发票总额)/.test(combined) && /不一致/.test(combined)) ||
+      (hasRuleCodePrefix('ITEM_AMT_MISMATCH_') && /(单价|数量|总价)/.test(combined) && /(不等|不一致|计算)/.test(combined)) ||
+      (hasRuleCodePrefix('RISK_FAMOUS_BRAND') && /(知识产权|品牌授权|知名品牌)/.test(combined)) ||
+      (hasRuleCodePrefix('RISK_MAGNETIC') && /(磁性|磁检)/.test(combined))
+    ) {
+      continue;
+    }
+
+    // 3. AI 内部同类/同标题去重
+    const normKey = `${title.replace(/\s+/g, '')}|${item.itemNo || 0}`;
+    const broadTitleKey = title.replace(/第\s*\d+\s*项|商品\s*\d+/g, '').replace(/\s+/g, '');
+    if (seenKeys.has(normKey) || (broadTitleKey.length >= 6 && seenKeys.has(`T:${broadTitleKey}`))) {
+      continue;
+    }
+    seenKeys.add(normKey);
+    if (broadTitleKey.length >= 6) seenKeys.add(`T:${broadTitleKey}`);
+
+    // 4. 智能推导精准定位 fieldPath（支持备注、保费、商品编码、规格型号）
+    let resolvedFieldPath = item.fieldPath?.trim();
+    if (!resolvedFieldPath) {
+      if (/(备注|唛头|加急|放行)/.test(combined)) {
+        resolvedFieldPath = 'header.marksAndRemarks';
+      } else if (/(保费|保险费)/.test(combined)) {
+        resolvedFieldPath = 'header.insurance';
+      } else if (/运费/.test(combined)) {
+        resolvedFieldPath = 'header.freight';
+      } else if (item.itemNo && item.itemNo >= 1) {
+        const idx = Math.min(declaration.items.length - 1, Math.max(0, item.itemNo - 1));
+        resolvedFieldPath = /(税号|归类|HS|编码)/i.test(title)
+          ? `item.${idx}.hsCode`
+          : `item.${idx}.specModel`;
+      }
+    }
+
+    cleaned.push({
+      id: `ai-audit-${cleaned.length + 1}`,
+      code: `AI_SEMANTIC_${cleaned.length + 1}`,
+      severity: item.severity || 'warning',
+      category: item.category || '查验风险',
+      title,
+      message,
+      suggestion,
+      itemNo: item.itemNo,
+      fieldPath: resolvedFieldPath,
+      source: 'ai',
+    });
+  }
+
+  return cleaned;
+}
+
 export async function deepAuditWithAi(
   ai: AiSettings,
   declaration: Declaration
@@ -748,17 +842,30 @@ export async function deepAuditWithAi(
     };
   }
 
-  const systemPrompt = `你是一名严苛的中国海关一线高级审单专家。硬规则（毛净重、加总计算等）已由程序自动检查，请你重点从【语义逻辑、商品归类合理性、规范申报清晰度、价格合理性、敏感监管/查验隐患】角度复核整票报关单。
-严格返回合法 JSON（如果没有额外隐患返回空数组）：
+  const ruleReport = runDeclarationAudit(declaration);
+  const alreadyFoundSummary = ruleReport.issues.map((i) => `- [${i.category}] ${i.title}`).join('\n');
+
+  const systemPrompt = `你是一名严苛的中国海关一线高级审单专家。本地硬规则引擎已经完成了基础校验，请你仅从【品名与 HS 归类语义冲突、具体商品缺失关键技术参数、价格异常偏离、表头备注非规范表述、隐性监管/查验隐患】角度做增量深度复核。
+
+必须严格遵守以下 4 条审单铁律：
+1. 【严禁重复】：下方「本地已查出的问题」已经提示给用户，绝对不要再重复报同类问题（包括毛净重、件数、总价算术、FOB 缺保费/运费、木箱缺 IPPC、已知品牌知识产权、磁性货物等）。
+2. 【严守中国海关现行标准，禁止误判】：
+   - 进口报关单规格型号中填写「3:不适用于进口报关单」或「3:不适用」（对应固定第 2 要素“出口享惠情况”）是**中国海关单一窗口强制标准合法填法**，绝对正确，严禁将其判错！
+   - 规格型号中填写「4:境外品牌(其他)」「1:境内自主品牌」等代码+文字格式是海关规范填法，不得判错。
+3. 【精炼合并】：如果多个商品存在同一个共性问题，请合并为 1 条综合提示，禁止对每个商品重复输出相似条目；增量问题总数控制在 0~5 条高价值提醒。
+4. 【精准定位】：可在 fieldPath 中返回精确字段路径：header.marksAndRemarks / header.freight / header.insurance / item.0.hsCode / item.0.specModel（item 下标从 0 开始）。
+
+严格返回合法 JSON（如果没有额外增量隐患请返回 {"issues": []}）：
 {
   "issues": [
     {
       "severity": "error|warning|info",
       "category": "规范申报|查验风险|成交运保|金额核对",
-      "title": "简短标题（15字以内）",
+      "title": "简短标题（15字以内，不要加[AI复核]前缀）",
       "message": "具体问题说明",
       "suggestion": "明确可执行的修改或单证准备建议",
-      "itemNo": 1
+      "itemNo": 1,
+      "fieldPath": "item.0.specModel"
     }
   ]
 }`;
@@ -792,7 +899,7 @@ export async function deepAuditWithAi(
 
   const rawText = await callConfiguredLlm(ai, {
     systemPrompt,
-    userText: `请复核以下报关单数据：\n${JSON.stringify(slimDec, null, 2)}`,
+    userText: `【本地硬规则已查出的问题（请勿重复报）】：\n${alreadyFoundSummary || '无'}\n\n【待复核报关单数据】：\n${JSON.stringify(slimDec, null, 2)}`,
   });
 
   const parsed = extractJsonBlock<{
@@ -803,22 +910,11 @@ export async function deepAuditWithAi(
       message?: string;
       suggestion?: string;
       itemNo?: number;
+      fieldPath?: string;
     }>;
   }>(rawText);
 
-  const issues: AuditIssue[] = (parsed.issues || []).map((item, idx) => ({
-    id: `ai-audit-${idx + 1}`,
-    code: `AI_SEMANTIC_${idx + 1}`,
-    severity: item.severity || 'warning',
-    category: item.category || '查验风险',
-    title: `[AI复核] ${item.title || '语义合规提醒'}`,
-    message: item.message || '',
-    suggestion: item.suggestion || '请人工复核确认。',
-    itemNo: item.itemNo,
-    fieldPath: item.itemNo ? `item.${Math.max(0, item.itemNo - 1)}.specModel` : undefined,
-    source: 'ai',
-  }));
-
+  const issues = filterAndDedupAiIssues(parsed.issues || [], ruleReport.issues, declaration);
   return { mode: 'live_ai', issues };
 }
 

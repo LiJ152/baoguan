@@ -346,7 +346,7 @@ export function runDeclarationAudit(declaration: Declaration): AuditReport {
   }
 
   // =====================================================
-  // 四、单单一致性交叉核对（发票 / 箱单 / 提单）
+  // 四、单单一致性交叉核对（发票 / 箱单 / 提单 · 按字段聚合防重复轰炸）
   // =====================================================
   const cc = declaration.crossCheck;
   if (cc) {
@@ -356,83 +356,124 @@ export function runDeclarationAudit(declaration: Declaration): AuditReport {
       { key: 'billOfLading', label: '提运单', data: cc.billOfLading },
     ].filter((d) => d.data);
 
-    // 提运单号对比
-    for (const doc of docs) {
-      if (
-        doc.data?.blNo &&
-        declaration.blNo &&
-        doc.data.blNo.trim().toUpperCase() !== declaration.blNo.trim().toUpperCase()
-      ) {
+    // 1. 提运单号对比（聚合多单冲突为 1 条）
+    if (declaration.blNo) {
+      const blDiffs = docs.filter(
+        (doc) =>
+          doc.data?.blNo &&
+          doc.data.blNo.trim().toUpperCase() !== declaration.blNo.trim().toUpperCase()
+      );
+      if (blDiffs.length > 0) {
+        const labels = blDiffs.map((d) => d.label).join('、');
+        const details = blDiffs.map((d) => `${d.label}为「${d.data!.blNo}」`).join('，');
         push(
-          `CC_BLNO_${doc.key.toUpperCase()}`,
+          blDiffs.length === 1 ? `CC_BLNO_${blDiffs[0].key.toUpperCase()}` : 'CC_BLNO_MISMATCH',
           'error',
           '单单一致',
-          `提运单号与${doc.label}不一致`,
-          `报关单提运单号为「${declaration.blNo}」，但${doc.label}记载为「${doc.data.blNo}」。`,
+          `提运单号与${labels}不一致`,
+          `报关单提运单号为「${declaration.blNo}」，但${details}。`,
           '单单不一致将导致无法核销或舱单比对失败，请以正本提单/舱单为准统一更正。',
           'header.blNo'
         );
       }
+    }
 
-      if (
+    // 2. 件数对比（聚合多单冲突为 1 条）
+    const pkgDiffs = docs.filter(
+      (doc) =>
         typeof doc.data?.packages === 'number' &&
         doc.data.packages > 0 &&
         declaration.packages !== doc.data.packages
-      ) {
-        push(
-          `CC_PKG_${doc.key.toUpperCase()}`,
-          'error',
-          '单单一致',
-          `件数与${doc.label}不一致`,
-          `报关单件数为 ${declaration.packages}，但${doc.label}记载为 ${doc.data.packages}。`,
-          '请核实是否存在托盘合拼或箱单漏行，确保舱单/提单/箱单件数严格一致。',
-          'header.packages'
-        );
-      }
+    );
+    if (pkgDiffs.length > 0) {
+      const labels = pkgDiffs.map((d) => d.label).join('、');
+      const uniqueVals = Array.from(new Set(pkgDiffs.map((d) => d.data!.packages)));
+      const detail =
+        uniqueVals.length === 1 && pkgDiffs.length > 1
+          ? `${labels}均记载为 ${uniqueVals[0]} 件`
+          : pkgDiffs.map((d) => `${d.label}记载为 ${d.data!.packages} 件`).join('，');
+      push(
+        pkgDiffs.length === 1 ? `CC_PKG_${pkgDiffs[0].key.toUpperCase()}` : 'CC_PKG_MISMATCH',
+        'error',
+        '单单一致',
+        `件数与${labels}不一致`,
+        `报关单件数为 ${declaration.packages} 件，但${detail}。`,
+        '请核实是否存在托盘合拼或箱单漏行，确保舱单/提单/箱单件数严格一致。',
+        'header.packages'
+      );
+    }
 
-      if (
+    // 3. 毛重对比（聚合多单冲突为 1 条，避免箱单+提单重复提示两次）
+    const gwDiffs = docs.filter(
+      (doc) =>
         typeof doc.data?.grossWeight === 'number' &&
         doc.data.grossWeight > 0 &&
         Math.abs(declaration.grossWeight - doc.data.grossWeight) > 0.1
-      ) {
-        push(
-          `CC_GW_${doc.key.toUpperCase()}`,
-          'error',
-          '单单一致',
-          `毛重与${doc.label}不一致`,
-          `报关单毛重为 ${declaration.grossWeight} KG，${doc.label}记载为 ${doc.data.grossWeight} KG（差额 ${round2(Math.abs(declaration.grossWeight - doc.data.grossWeight))} KG）。`,
-          '请核对过磅单与舱单数据，确保提单、箱单、报关单毛重一致。',
-          'header.grossWeight'
-        );
-      }
+    );
+    if (gwDiffs.length > 0) {
+      const labels = gwDiffs.map((d) => d.label).join('、');
+      const uniqueVals = Array.from(new Set(gwDiffs.map((d) => d.data!.grossWeight)));
+      const detail =
+        uniqueVals.length === 1 && gwDiffs.length > 1
+          ? `${labels}均记载为 ${uniqueVals[0]} KG（差额 ${round2(Math.abs(declaration.grossWeight - uniqueVals[0]!))} KG）`
+          : gwDiffs
+              .map(
+                (d) =>
+                  `${d.label}记载为 ${d.data!.grossWeight} KG（差额 ${round2(Math.abs(declaration.grossWeight - d.data!.grossWeight!))} KG）`
+              )
+              .join('；');
+      push(
+        gwDiffs.length === 1 ? `CC_GW_${gwDiffs[0].key.toUpperCase()}` : 'CC_GW_MISMATCH',
+        'error',
+        '单单一致',
+        `毛重与${labels}不一致`,
+        `报关单毛重为 ${declaration.grossWeight} KG，而${detail}。`,
+        '请核对过磅单与舱单数据，确保提单、箱单、报关单毛重完全一致。',
+        'header.grossWeight'
+      );
+    }
 
-      if (
+    // 4. 净重对比（聚合多单冲突为 1 条）
+    const nwDiffs = docs.filter(
+      (doc) =>
         typeof doc.data?.netWeight === 'number' &&
         doc.data.netWeight > 0 &&
         Math.abs(declaration.netWeight - doc.data.netWeight) > 0.1
-      ) {
-        push(
-          `CC_NW_${doc.key.toUpperCase()}`,
-          'error',
-          '单单一致',
-          `净重与${doc.label}不一致`,
-          `报关单净重为 ${declaration.netWeight} KG，${doc.label}记载为 ${doc.data.netWeight} KG。`,
-          '请复核箱单各明细行净重汇总，确保与报关单一致。',
-          'header.netWeight'
-        );
-      }
+    );
+    if (nwDiffs.length > 0) {
+      const labels = nwDiffs.map((d) => d.label).join('、');
+      const uniqueVals = Array.from(new Set(nwDiffs.map((d) => d.data!.netWeight)));
+      const detail =
+        uniqueVals.length === 1 && nwDiffs.length > 1
+          ? `${labels}均记载为 ${uniqueVals[0]} KG`
+          : nwDiffs.map((d) => `${d.label}记载为 ${d.data!.netWeight} KG`).join('，');
+      push(
+        nwDiffs.length === 1 ? `CC_NW_${nwDiffs[0].key.toUpperCase()}` : 'CC_NW_MISMATCH',
+        'error',
+        '单单一致',
+        `净重与${labels}不一致`,
+        `报关单净重为 ${declaration.netWeight} KG，而${detail}。`,
+        '请复核箱单各明细行净重汇总，确保与报关单一致。',
+        'header.netWeight'
+      );
+    }
 
-      if (
-        doc.data?.currency &&
-        declaration.currency &&
-        doc.data.currency.trim().toUpperCase() !== declaration.currency.trim().toUpperCase()
-      ) {
+    // 5. 币制对比（聚合多单冲突为 1 条）
+    if (declaration.currency) {
+      const currDiffs = docs.filter(
+        (doc) =>
+          doc.data?.currency &&
+          doc.data.currency.trim().toUpperCase() !== declaration.currency.trim().toUpperCase()
+      );
+      if (currDiffs.length > 0) {
+        const labels = currDiffs.map((d) => d.label).join('、');
+        const details = currDiffs.map((d) => `${d.label}为「${d.data!.currency}」`).join('，');
         push(
-          `CC_CURR_${doc.key.toUpperCase()}`,
+          currDiffs.length === 1 ? `CC_CURR_${currDiffs[0].key.toUpperCase()}` : 'CC_CURR_MISMATCH',
           'error',
           '单单一致',
-          `币制与${doc.label}不一致`,
-          `报关单币制为「${declaration.currency}」，但${doc.label}为「${doc.data.currency}」。`,
+          `币制与${labels}不一致`,
+          `报关单币制为「${declaration.currency}」，但${details}。`,
           '请核对发票结算币种，严禁币制错报导致税款重大误差。',
           'header.currency'
         );
@@ -732,7 +773,7 @@ export function runDeclarationAudit(declaration: Declaration): AuditReport {
       '表头涉及木质包装，备注中未见 IPPC 标识说明',
       `当前包装种类为「${declaration.packageType}」，但备注未注明 IPPC 熏蒸标识或非木包装声明。`,
       '请确认木质包装已加施 IPPC 标识，并在备注栏补充「已加施IPPC标识」或核实是否为免熏蒸胶合板。',
-      'header.packageType'
+      'header.marksAndRemarks'
     );
   }
 

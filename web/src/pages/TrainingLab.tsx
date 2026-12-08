@@ -534,7 +534,7 @@ export const TrainingLab: React.FC<TrainingLabProps> = ({
           <button
             onClick={() => void handleSubmit()}
             disabled={submitting}
-            className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg shadow-xs"
+            className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white! bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg shadow-xs"
           >
             {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
             交卷批改
@@ -1344,7 +1344,7 @@ export const TrainingLab: React.FC<TrainingLabProps> = ({
                     </p>
                     <button
                       onClick={() => void handleSubmit()}
-                      className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold"
+                      className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white! text-sm font-semibold"
                     >
                       <Send className="w-4 h-4" /> 提交交卷批改
                     </button>

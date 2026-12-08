@@ -22,6 +22,7 @@ import {
   X,
   BookmarkPlus,
   ClipboardList,
+  Wand2,
 } from 'lucide-react';
 import {
   AppSettings,
@@ -90,9 +91,11 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   const [recoverableDraft, setRecoverableDraft] = useState<Declaration | null>(null);
   const draftStorageKey = `tg_workspace_draft_${declarationId}`;
 
-  // AI 深度复核
+  // AI 深度复核与审单筛选
   const [aiAuditLoading, setAiAuditLoading] = useState(false);
   const [aiIssues, setAiIssues] = useState<AuditIssue[]>([]);
+  const [aiAuditSnapshot, setAiAuditSnapshot] = useState<string>('');
+  const [auditFilter, setAuditFilter] = useState<'all' | 'error' | 'warning' | 'info'>('all');
 
   // 税费分摊方式
   const [allocMethod, setAllocMethod] = useState<'value' | 'weight'>('value');
@@ -195,8 +198,37 @@ export const Workspace: React.FC<WorkspaceProps> = ({
 
   const combinedIssues = useMemo(() => {
     if (!ruleAudit) return [];
-    return [...ruleAudit.issues, ...aiIssues];
+    const weightMap = { error: 0, warning: 1, info: 2 } as const;
+    return [...ruleAudit.issues, ...aiIssues].sort((a, b) => {
+      const diff = weightMap[a.severity] - weightMap[b.severity];
+      if (diff !== 0) return diff;
+      if (a.source !== b.source) return a.source === 'rule' ? -1 : 1;
+      return 0;
+    });
   }, [ruleAudit, aiIssues]);
+
+  const errorCountTotal = useMemo(
+    () => combinedIssues.filter((i) => i.severity === 'error').length,
+    [combinedIssues]
+  );
+  const warningCountTotal = useMemo(
+    () => combinedIssues.filter((i) => i.severity === 'warning').length,
+    [combinedIssues]
+  );
+  const infoCountTotal = useMemo(
+    () => combinedIssues.filter((i) => i.severity === 'info').length,
+    [combinedIssues]
+  );
+
+  const visibleIssues = useMemo(() => {
+    if (auditFilter === 'all') return combinedIssues;
+    return combinedIssues.filter((i) => i.severity === auditFilter);
+  }, [combinedIssues, auditFilter]);
+
+  const isAiAuditStale = useMemo(() => {
+    if (!dec || aiIssues.length === 0 || !aiAuditSnapshot) return false;
+    return JSON.stringify(dec) !== aiAuditSnapshot;
+  }, [dec, aiIssues.length, aiAuditSnapshot]);
 
   const taxResult = useMemo(() => {
     if (!dec) return null;
@@ -302,6 +334,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
     try {
       const res = await api.auditAi(dec);
       setAiIssues(res.issues);
+      setAiAuditSnapshot(JSON.stringify(dec));
       if (res.notice) {
         onNotify(res.notice, 'info');
       } else if (res.issues.length === 0) {
@@ -314,6 +347,63 @@ export const Workspace: React.FC<WorkspaceProps> = ({
     } finally {
       setAiAuditLoading(false);
     }
+  };
+
+  // 针对高频确定性审单问题的卡片内一键快捷修复
+  const getQuickFixForIssue = (
+    issue: AuditIssue
+  ): { label: string; apply: () => void } | null => {
+    if (issue.code === 'HDR_WOOD_NO_IPPC') {
+      return {
+        label: '一键补写 IPPC 声明',
+        apply: () => {
+          const base = dec.marksAndRemarks?.trim();
+          const nextMarks = base ? `${base}；已加施IPPC标识` : '已加施IPPC标识';
+          updateHeader('marksAndRemarks', nextMarks);
+          onNotify('已在备注栏补充「已加施IPPC标识」', 'success');
+        },
+      };
+    }
+    if (issue.code === 'INCOTERM_IMP_FOB_NO_INS' || issue.code === 'INCOTERM_IMP_CFR_NO_INS') {
+      return {
+        label: '一键按 0.3% 费率填保费',
+        apply: () => {
+          setDec((prev) =>
+            prev ? { ...prev, insuranceMark: '1', insurance: 0.3 } : prev
+          );
+          onNotify('已按海关惯例将保费设为「率(%) 0.3」', 'success');
+        },
+      };
+    }
+    if (issue.code === 'WT_ITEMS_NET_MISMATCH') {
+      const sumNet = Math.round(
+        dec.items.reduce((s, it) => s + (Number(it.netWeight) || 0), 0) * 100
+      ) / 100;
+      if (sumNet > 0) {
+        return {
+          label: `一键同步表头净重为 ${sumNet} KG`,
+          apply: () => {
+            updateHeader('netWeight', sumNet);
+            onNotify(`已将表头净重同步为明细合计 ${sumNet} KG`, 'success');
+          },
+        };
+      }
+    }
+    if (issue.code.startsWith('ITEM_AMT_MISMATCH_')) {
+      const idx = Number(issue.code.replace('ITEM_AMT_MISMATCH_', ''));
+      const target = dec.items[idx];
+      if (target && target.qty > 0 && target.unitPrice > 0) {
+        const expected = Math.round((target.qty * target.unitPrice + Number.EPSILON) * 100) / 100;
+        return {
+          label: `按单价×数量修正总价为 ${expected}`,
+          apply: () => {
+            updateItem(idx, { totalPrice: expected });
+            onNotify(`已将第 ${idx + 1} 项总价修正为 ${expected}`, 'success');
+          },
+        };
+      }
+    }
+    return null;
   };
 
   const persistDeclarationSilently = async (nextDec: Declaration) => {
@@ -542,7 +632,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
             <button
               onClick={() => updateHeader('direction', 'import')}
               className={`px-2.5 py-1 rounded-md font-medium ${
-                dec.direction === 'import' ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-600'
+                dec.direction === 'import' ? 'bg-blue-600 text-white! shadow-xs' : 'text-slate-600'
               }`}
             >
               进口单
@@ -550,7 +640,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
             <button
               onClick={() => updateHeader('direction', 'export')}
               className={`px-2.5 py-1 rounded-md font-medium ${
-                dec.direction === 'export' ? 'bg-teal-600 text-white shadow-xs' : 'text-slate-600'
+                dec.direction === 'export' ? 'bg-teal-600 text-white! shadow-xs' : 'text-slate-600'
               }`}
             >
               出口单
@@ -1392,26 +1482,38 @@ export const Workspace: React.FC<WorkspaceProps> = ({
               <div>
                 <label className="block text-slate-600 mb-1">集装箱号</label>
                 <input
+                  data-field="header.containerNo"
                   value={dec.containerNo}
                   onChange={(e) => updateHeader('containerNo', e.target.value)}
-                  className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 font-mono"
+                  className={fieldCls(
+                    'header.containerNo',
+                    'w-full border border-slate-300 rounded-lg px-2.5 py-1.5 font-mono'
+                  )}
                 />
               </div>
               <div>
                 <label className="block text-slate-600 mb-1">进/出境关别</label>
                 <input
+                  data-field="header.entryPort"
                   value={dec.entryPort}
                   onChange={(e) => updateHeader('entryPort', e.target.value)}
-                  className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5"
+                  className={fieldCls(
+                    'header.entryPort',
+                    'w-full border border-slate-300 rounded-lg px-2.5 py-1.5'
+                  )}
                 />
               </div>
 
               <div className="sm:col-span-2 2xl:col-span-4">
                 <label className="block text-slate-600 mb-1">标记唛码及备注（木包装 IPPC、危包证号、减免说明等）</label>
                 <input
+                  data-field="header.marksAndRemarks"
                   value={dec.marksAndRemarks}
                   onChange={(e) => updateHeader('marksAndRemarks', e.target.value)}
-                  className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5"
+                  className={fieldCls(
+                    'header.marksAndRemarks',
+                    'w-full border border-slate-300 rounded-lg px-2.5 py-1.5'
+                  )}
                 />
               </div>
             </div>
@@ -1781,11 +1883,11 @@ export const Workspace: React.FC<WorkspaceProps> = ({
         {/* 右栏：实时智能审单中心 */}
         <aside className="w-80 shrink-0 bg-white border-l border-slate-200 flex flex-col overflow-hidden">
           <div className="p-4 border-b border-slate-200 space-y-3 bg-slate-50/70">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-slate-900">智能审单中心</h3>
               <span
                 className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${
-                  ruleAudit.passed
+                  errorCountTotal === 0
                     ? 'bg-emerald-100 text-emerald-800'
                     : 'bg-red-100 text-red-700'
                 }`}
@@ -1808,39 +1910,141 @@ export const Workspace: React.FC<WorkspaceProps> = ({
               />
             </div>
 
+            {/* 可点击的红/黄/蓝三色筛选按钮 */}
             <div className="grid grid-cols-3 gap-2 text-center text-xs">
-              <div className="rounded-lg bg-red-50 border border-red-200/70 py-1.5">
-                <div className="font-bold text-red-600 text-sm">
-                  {combinedIssues.filter((i) => i.severity === 'error').length}
+              <button
+                type="button"
+                onClick={() => setAuditFilter((f) => (f === 'error' ? 'all' : 'error'))}
+                aria-pressed={auditFilter === 'error'}
+                title={auditFilter === 'error' ? '再次点击显示全部审单提示' : '点击只看红灯必改项'}
+                className={`rounded-lg py-1.5 border transition-all cursor-pointer ${
+                  auditFilter === 'error'
+                    ? 'bg-red-600 border-red-700 text-white! ring-2 ring-red-200 shadow-xs'
+                    : 'bg-red-50 border-red-200/80 hover:bg-red-100/80 hover:border-red-300'
+                }`}
+              >
+                <div className={`font-bold text-sm ${auditFilter === 'error' ? 'text-white' : 'text-red-600'}`}>
+                  {errorCountTotal}
                 </div>
-                <div className="text-xs text-red-700">红灯必改</div>
-              </div>
-              <div className="rounded-lg bg-amber-50 border border-amber-200/70 py-1.5">
-                <div className="font-bold text-amber-700 text-sm">
-                  {combinedIssues.filter((i) => i.severity === 'warning').length}
+                <div className={`text-xs font-medium ${auditFilter === 'error' ? 'text-red-50' : 'text-red-700'}`}>
+                  红灯必改
                 </div>
-                <div className="text-xs text-amber-800">黄灯预警</div>
-              </div>
-              <div className="rounded-lg bg-sky-50 border border-sky-200/70 py-1.5">
-                <div className="font-bold text-sky-700 text-sm">
-                  {combinedIssues.filter((i) => i.severity === 'info').length}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAuditFilter((f) => (f === 'warning' ? 'all' : 'warning'))}
+                aria-pressed={auditFilter === 'warning'}
+                title={auditFilter === 'warning' ? '再次点击显示全部审单提示' : '点击只看黄灯预警项'}
+                className={`rounded-lg py-1.5 border transition-all cursor-pointer ${
+                  auditFilter === 'warning'
+                    ? 'bg-amber-500 border-amber-600 text-white! ring-2 ring-amber-200 shadow-xs'
+                    : 'bg-amber-50 border-amber-200/80 hover:bg-amber-100/80 hover:border-amber-300'
+                }`}
+              >
+                <div className={`font-bold text-sm ${auditFilter === 'warning' ? 'text-white' : 'text-amber-700'}`}>
+                  {warningCountTotal}
                 </div>
-                <div className="text-xs text-sky-800">蓝灯建议</div>
-              </div>
+                <div className={`text-xs font-medium ${auditFilter === 'warning' ? 'text-amber-50' : 'text-amber-800'}`}>
+                  黄灯预警
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAuditFilter((f) => (f === 'info' ? 'all' : 'info'))}
+                aria-pressed={auditFilter === 'info'}
+                title={auditFilter === 'info' ? '再次点击显示全部审单提示' : '点击只看蓝灯建议项'}
+                className={`rounded-lg py-1.5 border transition-all cursor-pointer ${
+                  auditFilter === 'info'
+                    ? 'bg-sky-600 border-sky-700 text-white! ring-2 ring-sky-200 shadow-xs'
+                    : 'bg-sky-50 border-sky-200/80 hover:bg-sky-100/80 hover:border-sky-300'
+                }`}
+              >
+                <div className={`font-bold text-sm ${auditFilter === 'info' ? 'text-white' : 'text-sky-700'}`}>
+                  {infoCountTotal}
+                </div>
+                <div className={`text-xs font-medium ${auditFilter === 'info' ? 'text-sky-50' : 'text-sky-800'}`}>
+                  蓝灯建议
+                </div>
+              </button>
             </div>
+
+            {auditFilter !== 'all' ? (
+              <div className="flex items-center justify-between text-xs bg-white rounded-lg border border-slate-200 px-2.5 py-1.5">
+                <span className="text-slate-700 font-medium">
+                  已筛选：
+                  {auditFilter === 'error'
+                    ? '仅红灯必改'
+                    : auditFilter === 'warning'
+                      ? '仅黄灯预警'
+                      : '仅蓝灯建议'}
+                  （{visibleIssues.length}/{combinedIssues.length}）
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAuditFilter('all')}
+                  className="text-blue-700 hover:underline font-semibold"
+                >
+                  显示全部
+                </button>
+              </div>
+            ) : combinedIssues.length > 0 ? (
+              <div className="text-xs text-slate-600 text-center">
+                点击上方红/黄/蓝色块可快速筛选对应项
+              </div>
+            ) : null}
           </div>
 
-          <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5">
+          <div className="flex-1 overflow-y-auto p-3.5 pb-20 space-y-2.5">
+            {isAiAuditStale && (
+              <div className="rounded-xl border border-indigo-200 bg-indigo-50/80 px-3 py-2 text-xs text-indigo-950 flex items-center justify-between gap-2">
+                <span>单据已修改，旧 AI 建议可能已过期</span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={aiAuditLoading}
+                    onClick={() => void handleAiDeepAudit()}
+                    className="font-bold text-indigo-700 hover:underline"
+                  >
+                    重新复核
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAiIssues([]);
+                      setAiAuditSnapshot('');
+                    }}
+                    className="text-slate-600 hover:text-slate-900"
+                  >
+                    清空
+                  </button>
+                </div>
+              </div>
+            )}
+
             {combinedIssues.length === 0 ? (
               <div className="p-6 text-center space-y-2 bg-emerald-50/70 rounded-xl border border-emerald-200">
                 <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto" />
                 <div className="text-sm font-semibold text-emerald-900">全部硬规则审单通过！</div>
                 <p className="text-xs text-emerald-700">
-                  单单数据一致、权重金额合规，可预览草单发客户确认或导出单一窗口模板。
+                  单单数据一致、权重金额合规，可打开单一窗口照抄底稿直接录单或预览草单确认。
                 </p>
               </div>
+            ) : visibleIssues.length === 0 ? (
+              <div className="p-6 text-center space-y-2 bg-slate-50 rounded-xl border border-slate-200">
+                <CheckCircle2 className="w-7 h-7 text-emerald-600 mx-auto" />
+                <div className="text-sm font-semibold text-slate-800">当前筛选级别下无待处理项</div>
+                <button
+                  type="button"
+                  onClick={() => setAuditFilter('all')}
+                  className="text-xs font-semibold text-blue-700 hover:underline"
+                >
+                  查看全部 {combinedIssues.length} 条审单提示 →
+                </button>
+              </div>
             ) : (
-              combinedIssues.map((issue) => {
+              visibleIssues.map((issue) => {
                 const style =
                   issue.severity === 'error'
                     ? {
@@ -1859,6 +2063,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                           icon: <Info className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />,
                           badge: 'bg-sky-100 text-sky-800',
                         };
+                const quickFix = getQuickFixForIssue(issue);
 
                 return (
                   <div
@@ -1871,21 +2076,47 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                     <div className="flex items-start gap-2">
                       {style.icon}
                       <div className="flex-1 min-w-0">
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="text-xs font-bold text-slate-900">{issue.title}</span>
-                          <span className={`text-xs px-1.5 py-0.5 rounded font-medium shrink-0 ${style.badge}`}>
-                            {issue.category}
+                        <div className="flex items-start justify-between gap-1.5">
+                          <span className="text-xs font-bold text-slate-900 leading-snug">
+                            {issue.title.replace(/^\[AI复核\]\s*/i, '')}
                           </span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {issue.source === 'ai' && (
+                              <span className="text-xs px-1.5 py-0.5 rounded font-semibold bg-indigo-100 text-indigo-700">
+                                AI
+                              </span>
+                            )}
+                            <span className={`text-xs px-1.5 py-0.5 rounded font-medium ${style.badge}`}>
+                              {issue.category}
+                            </span>
+                          </div>
                         </div>
                         <p className="text-xs text-slate-700 mt-1 leading-relaxed">{issue.message}</p>
                         <p className="text-xs text-slate-600 mt-1 bg-white/80 rounded p-1.5 border border-slate-200/60">
                           💡 {issue.suggestion}
                         </p>
-                        {issue.fieldPath && (
-                          <div className="text-xs text-blue-600 font-medium mt-1">
-                            点击定位到对应出错字段 →
-                          </div>
-                        )}
+                        <div className="flex flex-wrap items-center justify-between gap-2 mt-1.5">
+                          {quickFix ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                quickFix.apply();
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0f294a] hover:bg-blue-900 text-white! text-xs font-semibold shadow-xs"
+                            >
+                              <Wand2 className="w-3 h-3" />
+                              {quickFix.label}
+                            </button>
+                          ) : (
+                            <span />
+                          )}
+                          {issue.fieldPath && (
+                            <span className="text-xs text-blue-700 font-medium">
+                              定位出错字段 →
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </div>

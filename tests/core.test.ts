@@ -5,6 +5,7 @@ import { calculateDeclarationTaxes } from '../shared/tax/taxCalculator.js';
 import { INITIAL_DECLARATIONS } from '../server/db/seedData.js';
 import { exportDeclarationExcel } from '../server/services/exporter/excelExporter.js';
 import { Declaration, normalizePackageType } from '../shared/types/index.js';
+import { filterAndDedupAiIssues } from '../server/services/ai/aiService.js';
 
 function clone<T>(v: T): T {
   return JSON.parse(JSON.stringify(v)) as T;
@@ -29,7 +30,8 @@ describe('海关审单硬规则引擎 (auditEngine)', () => {
     const codes = report.issues.map((i) => i.code);
     expect(codes).toContain('ITEM_AMT_MISMATCH_1'); // 20*315 != 6350
     expect(codes).toContain('CC_INVOICE_AMOUNT_DIFF'); // 22750 vs 22700
-    expect(codes).toContain('CC_GW_PACKINGLIST'); // 685 vs 690
+    expect(codes).toContain('CC_GW_MISMATCH'); // 685 vs 箱单/提单 690（聚合为 1 条不重复轰炸）
+    expect(report.issues.filter((i) => i.code.startsWith('CC_GW_')).length).toBe(1);
     expect(codes).toContain('INCOTERM_IMP_FOB_NO_INS'); // FOB 漏填保费
     expect(codes).toContain('HDR_WOOD_NO_IPPC'); // 天然木箱未注明 IPPC
   });
@@ -146,5 +148,44 @@ describe('包装种类归一化 (normalizePackageType)', () => {
     expect(normalizePackageType('托盘')).toBe('天然木托盘');
     expect(normalizePackageType('天然木箱')).toBe('天然木箱');
     expect(normalizePackageType('')).toBe('');
+  });
+});
+
+describe('AI 深度复核去重与防误判 (filterAndDedupAiIssues)', () => {
+  it('拦截把进口标准要素 3:不适用于进口报关单 判错的幻觉，并去重本地规则已查出的保费问题', () => {
+    const impDec = clone(INITIAL_DECLARATIONS[0]);
+    const ruleReport = runDeclarationAudit(impDec);
+    const cleaned = filterAndDedupAiIssues(
+      [
+        {
+          severity: 'error',
+          category: '规范申报',
+          title: '[AI复核] 规格型号含矛盾申报要素',
+          message: '两项商品申报“3:不适用于进口报关单”，与进口报关单类型矛盾。',
+          suggestion: '删除“3:不适用于进口报关单”。',
+          itemNo: 1,
+        },
+        {
+          severity: 'warning',
+          category: '成交运保',
+          title: '[AI复核] FOB进口未申报保险费',
+          message: '成交方式为FOB但保险费为0。',
+          suggestion: '补报保费。',
+        },
+        {
+          severity: 'warning',
+          category: '查验风险',
+          title: '[AI复核] 备注含加急查验放行表述',
+          message: '备注栏“请加急查验放行”属于非规范请求。',
+          suggestion: '删除非规范表述。',
+        },
+      ],
+      ruleReport.issues,
+      impDec
+    );
+
+    expect(cleaned.length).toBe(1);
+    expect(cleaned[0].title).toBe('备注含加急查验放行表述');
+    expect(cleaned[0].fieldPath).toBe('header.marksAndRemarks');
   });
 });

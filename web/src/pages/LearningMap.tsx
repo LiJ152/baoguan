@@ -133,18 +133,18 @@ export const LearningMap: React.FC<LearningMapProps> = ({
               传我的真单子，让 AI 带着填 & 审单
             </h2>
             <p className="text-sm text-slate-700 leading-relaxed">
-              手头有真实商业发票、装箱单或提单（PDF / 截图 / Excel）？直接传进来，DeepSeek 自动提取内容，并用 22 条海关规则提前帮你排掉退单雷区。
+              手头有真实商业发票、装箱单或提单（拍照图 / 扫描 PDF / Excel 均可）？一键拖进来，免费本地 OCR + DeepSeek 自动三单合一并直出单一窗口照抄底稿。
             </p>
 
             <div className="pt-1 grid grid-cols-3 gap-2 text-xs text-slate-700">
               <div className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 font-semibold text-center">
-                ① 上传发票/箱单
+                ① 拖入一套单据
               </div>
               <div className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 font-semibold text-center">
-                ② AI 提取 + 审单
+                ② 三单合一审单
               </div>
               <div className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 font-semibold text-center">
-                ③ 导出单一窗口表
+                ③ 照抄底稿直录
               </div>
             </div>
           </div>
