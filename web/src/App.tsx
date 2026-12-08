@@ -34,6 +34,7 @@ import { AuthPage } from './pages/AuthPage';
 import { LearningMap } from './pages/LearningMap';
 import type { KnowledgeSubTab } from './pages/KnowledgeGuide';
 import { MentorDrawer, ExternalMentorPrompt } from './components/MentorDrawer';
+import { loadMyDefaultCompany } from './utils/companyDefaults';
 
 // 非首屏重型业务页按需拆包懒加载，显著压缩登录页与首页首屏体积
 const TrainingLab = lazy(() => import('./pages/TrainingLab').then((m) => ({ default: m.TrainingLab })));
@@ -263,7 +264,22 @@ export const App: React.FC = () => {
 
   const handleCreateFreeNew = async (direction: DeclarationDirection) => {
     try {
-      const created = await api.createDeclaration({ direction });
+      const defaults = loadMyDefaultCompany(currentUser?.id, settings);
+      const created = await api.createDeclaration({
+        direction,
+        ...(defaults.domesticConsignee
+          ? {
+              domesticConsignee: defaults.domesticConsignee,
+              consumptionUnit: defaults.domesticConsignee,
+            }
+          : {}),
+        ...(defaults.domesticCreditCode
+          ? { domesticCreditCode: defaults.domesticCreditCode }
+          : {}),
+        ...(defaults.entryPort
+          ? { entryPort: defaults.entryPort, declarePort: defaults.entryPort }
+          : {}),
+      });
       notify(`已新建自由练习单：${created.internalNo}`, 'success');
       handleOpenFreeWorkspace(created.id);
     } catch (err) {

@@ -9,6 +9,8 @@ import {
   ShieldAlert,
   Zap,
   BookOpen,
+  Compass,
+  X,
 } from 'lucide-react';
 import { Declaration } from '@shared/types/index.js';
 import { TrainingLesson, TrainingOverview } from '@shared/types/training.js';
@@ -40,6 +42,22 @@ export const LearningMap: React.FC<LearningMapProps> = ({
   const [overview, setOverview] = useState<TrainingOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [showAiGenModal, setShowAiGenModal] = useState(false);
+  const [hideQuickStart, setHideQuickStart] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('tg_hide_welcome_guide_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const dismissQuickStart = () => {
+    setHideQuickStart(true);
+    try {
+      window.localStorage.setItem('tg_hide_welcome_guide_v1', '1');
+    } catch {
+      // ignore
+    }
+  };
 
   useEffect(() => {
     setLoading(true);
@@ -59,7 +77,62 @@ export const LearningMap: React.FC<LearningMapProps> = ({
     overview.lessons.find((l) => l.progress.status !== 'passed') || overview.lessons[0];
 
   return (
-    <div className="max-w-5xl mx-auto px-6 py-8 space-y-8">
+    <div className="max-w-5xl mx-auto px-6 py-7 space-y-6">
+      {/* 首次进门极简 30 秒上手路标（老手点一下「知道了」永久收起） */}
+      {!hideQuickStart && (
+        <section className="rounded-2xl bg-white border border-blue-200 px-5 py-4 shadow-xs space-y-3">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-2 text-sm font-bold text-slate-950">
+              <Compass className="w-4.5 h-4.5 text-blue-600 shrink-0" />
+              第一次用？30 秒看懂从哪开始（选一条适合你今天的路）
+            </div>
+            <button
+              type="button"
+              onClick={dismissQuickStart}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 shrink-0"
+            >
+              知道了，不再提示 <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+            <div className="rounded-xl bg-blue-50/70 border border-blue-200/80 p-3.5 flex flex-col justify-between gap-2.5">
+              <div className="space-y-1">
+                <div className="font-bold text-blue-950 text-sm">A. 我今天就要报真实业务单</div>
+                <p className="text-slate-700 leading-relaxed">
+                  去「真单台账」填一次公司抬头 → 拖入发票+箱单+提单 → 按顶部 4 步进度条一键消红灯 → 打开照抄底稿贴进单一窗口。
+                </p>
+              </div>
+              <div>
+                <button
+                  type="button"
+                  onClick={onStartRealDoc}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#0f294a] hover:bg-blue-900 text-white! font-semibold"
+                >
+                  直接去真单台账 <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+            <div className="rounded-xl bg-amber-50/70 border border-amber-200/80 p-3.5 flex flex-col justify-between gap-2.5">
+              <div className="space-y-1">
+                <div className="font-bold text-amber-950 text-sm">B. 我是零基础新人，想先练熟</div>
+                <p className="text-slate-700 leading-relaxed">
+                  直接点下方第 1 关，先练 5 分钟看英文商业发票录表头；卡壳时随时点右下角「问老师傅」手把手答疑。
+                </p>
+              </div>
+              <div>
+                <button
+                  type="button"
+                  onClick={() => onStartLesson(nextLesson.id)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold"
+                >
+                  马上开始第 {nextLesson.order} 关 <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* 极简核心双入口：一眼看清就做两件事 */}
       <section className="grid grid-cols-1 md:grid-cols-2 gap-5">
         {/* 入口 1：新手按顺序练单（深海蓝主角卡） */}

@@ -21,6 +21,7 @@ import {
   Upload,
   Sparkles,
   ClipboardList,
+  Building2,
 } from 'lucide-react';
 import {
   AppSettings,
@@ -35,6 +36,13 @@ import {
   enrichItemsFromTariff2026,
   mergeExtractionIntoDeclaration,
 } from '../utils/declarationMerger';
+import {
+  buildDemoSampleDeclarationPayload,
+  DefaultCompanyProfile,
+  hasSavedPersonalCompany,
+  loadMyDefaultCompany,
+  saveMyDefaultCompany,
+} from '../utils/companyDefaults';
 
 interface DashboardProps {
   hsCount: number;
@@ -88,6 +96,61 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [tplQuery, setTplQuery] = useState('');
   const [applyingTplId, setApplyingTplId] = useState<string | null>(null);
   const [saveTplTarget, setSaveTplTarget] = useState<{ id: string; defaultName: string } | null>(null);
+
+  // 新手 20 秒默认公司抬头配置 & 一键体验样单
+  const [myDefaults, setMyDefaults] = useState<DefaultCompanyProfile>(() =>
+    loadMyDefaultCompany(currentUserId, settings)
+  );
+  const [hasPersonalSaved, setHasPersonalSaved] = useState<boolean>(() =>
+    hasSavedPersonalCompany(currentUserId)
+  );
+  const [editingDefaults, setEditingDefaults] = useState(false);
+  const [draftDefaults, setDraftDefaults] = useState<DefaultCompanyProfile>(myDefaults);
+  const [creatingDemo, setCreatingDemo] = useState(false);
+
+  useEffect(() => {
+    const loaded = loadMyDefaultCompany(currentUserId, settings);
+    setMyDefaults(loaded);
+    setDraftDefaults(loaded);
+    setHasPersonalSaved(hasSavedPersonalCompany(currentUserId));
+  }, [currentUserId, settings]);
+
+  const handleSaveMyDefaults = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!draftDefaults.domesticConsignee.trim()) {
+      onNotify('请至少填写境内收发货人（本公司中文全称）', 'info');
+      return;
+    }
+    const clean: DefaultCompanyProfile = {
+      domesticConsignee: draftDefaults.domesticConsignee.trim(),
+      domesticCreditCode: draftDefaults.domesticCreditCode.trim().toUpperCase(),
+      entryPort: draftDefaults.entryPort.trim() || '2200 上海海关',
+    };
+    if (currentUserId) saveMyDefaultCompany(currentUserId, clean);
+    setMyDefaults(clean);
+    setDraftDefaults(clean);
+    setHasPersonalSaved(true);
+    setEditingDefaults(false);
+    onNotify('已保存默认公司抬头，以后新建或拖入真单都会自动带出！', 'success');
+  };
+
+  const handleCreateDemoSample = async () => {
+    if (creatingDemo) return;
+    setCreatingDemo(true);
+    try {
+      const payload = buildDemoSampleDeclarationPayload(myDefaults);
+      const created = await api.createDeclaration(payload);
+      onNotify(
+        `已生成仿真体验样单 ${created.internalNo}，你可以顺着顶部 4 步进度条体验一键修错与照抄底稿！`,
+        'success'
+      );
+      onOpenWorkspace(created.id);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '生成体验样单失败', 'error');
+    } finally {
+      setCreatingDemo(false);
+    }
+  };
 
   const loadTemplates = async () => {
     try {
@@ -203,7 +266,21 @@ export const Dashboard: React.FC<DashboardProps> = ({
     }, 7000);
 
     try {
-      const created = await api.createDeclaration({ direction: quickDirection });
+      const created = await api.createDeclaration({
+        direction: quickDirection,
+        ...(myDefaults.domesticConsignee
+          ? {
+              domesticConsignee: myDefaults.domesticConsignee,
+              consumptionUnit: myDefaults.domesticConsignee,
+            }
+          : {}),
+        ...(myDefaults.domesticCreditCode
+          ? { domesticCreditCode: myDefaults.domesticCreditCode }
+          : {}),
+        ...(myDefaults.entryPort
+          ? { entryPort: myDefaults.entryPort, declarePort: myDefaults.entryPort }
+          : {}),
+      });
       const extractRes =
         fileList.length === 1
           ? await api.extractDocument(fileList[0], quickDirection, 'invoice')
@@ -280,6 +357,112 @@ export const Dashboard: React.FC<DashboardProps> = ({
             <Plus className="w-4 h-4" /> 新建出口报关单
           </button>
         </div>
+      </div>
+
+      {/* 20 秒默认公司抬头快捷条：让新手填一次就以后全自动带出，不再翻系统设置 */}
+      <div className="rounded-xl bg-white border border-slate-200 px-4 py-3 shadow-xs">
+        {!editingDefaults ? (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 text-xs min-w-0">
+              <div className="w-7 h-7 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
+                <Building2 className="w-4 h-4" />
+              </div>
+              {hasPersonalSaved || myDefaults.domesticConsignee ? (
+                <div className="text-slate-700 leading-relaxed truncate">
+                  <span className="font-bold text-slate-900">默认公司抬头：</span>
+                  <span>{myDefaults.domesticConsignee}</span>
+                  {myDefaults.domesticCreditCode && (
+                    <span className="font-mono text-slate-600 ml-2">
+                      ({myDefaults.domesticCreditCode})
+                    </span>
+                  )}
+                  {myDefaults.entryPort && (
+                    <span className="text-slate-600 ml-2">· {myDefaults.entryPort}</span>
+                  )}
+                  <span className="text-emerald-700 font-medium ml-2">（新建/识单自动带出）</span>
+                </div>
+              ) : (
+                <div className="text-slate-700 leading-relaxed">
+                  <span className="font-bold text-slate-900">第一次报真单？</span>
+                  花 20 秒填好自己公司的名称、18 位信用代码和常用口岸，以后每拖入一套单据都会自动填好抬头，不用反复手打。
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setDraftDefaults(myDefaults);
+                setEditingDefaults(true);
+              }}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-800 shrink-0"
+            >
+              {hasPersonalSaved || myDefaults.domesticConsignee ? '修改默认抬头' : '20 秒填好公司抬头'}
+            </button>
+          </div>
+        ) : (
+          <form onSubmit={handleSaveMyDefaults} className="space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-900">
+                配置我的默认公司抬头（填一次，以后新建或拖单全部自动带出）
+              </span>
+              <button
+                type="button"
+                onClick={() => setEditingDefaults(false)}
+                className="text-xs text-slate-600 hover:text-slate-900"
+              >
+                收起
+              </button>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+              <div>
+                <label className="block text-slate-600 font-medium mb-1">境内收发货人（本公司中文全称）*</label>
+                <input
+                  value={draftDefaults.domesticConsignee}
+                  onChange={(e) =>
+                    setDraftDefaults((d) => ({ ...d, domesticConsignee: e.target.value }))
+                  }
+                  placeholder="例如：上海某某进出口有限公司"
+                  className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm focus:outline-none focus:border-blue-500"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-600 font-medium mb-1">18 位统一社会信用代码</label>
+                <input
+                  value={draftDefaults.domesticCreditCode}
+                  onChange={(e) =>
+                    setDraftDefaults((d) => ({ ...d, domesticCreditCode: e.target.value.toUpperCase() }))
+                  }
+                  placeholder="例如：91310115MA1KXXXXXX"
+                  className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm font-mono focus:outline-none focus:border-blue-500"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-600 font-medium mb-1">常用进/出境关别</label>
+                <input
+                  value={draftDefaults.entryPort}
+                  onChange={(e) => setDraftDefaults((d) => ({ ...d, entryPort: e.target.value }))}
+                  placeholder="例如：2200 上海海关"
+                  className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm focus:outline-none focus:border-blue-500"
+                />
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingDefaults(false)}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-100"
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-1.5 rounded-lg text-xs font-semibold text-white! bg-[#0f294a] hover:bg-blue-900"
+              >
+                保存生效
+              </button>
+            </div>
+          </form>
+        )}
       </div>
 
       {/* 极速通道：拖入一套单据直接生成报关单并打开单一窗口照抄底稿 */}
@@ -465,8 +648,43 @@ export const Dashboard: React.FC<DashboardProps> = ({
         {loading ? (
           <div className="p-12 text-center text-sm text-slate-600">正在加载台账数据...</div>
         ) : list.length === 0 ? (
-          <div className="p-12 text-center">
-            <p className="text-slate-600 text-sm">没有匹配的报关单，点击右上角即可新建一票。</p>
+          <div className="p-10 text-center space-y-4">
+            <div className="space-y-1">
+              <div className="text-sm font-bold text-slate-900">
+                {q || direction !== 'all' || status !== 'all'
+                  ? '没有符合当前筛选条件的报关单'
+                  : '台账里还没有报关单——手头没真单也没关系，先生成 1 票样单 30 秒摸熟流程！'}
+              </div>
+              <p className="text-xs text-slate-600">
+                {q || direction !== 'all' || status !== 'all'
+                  ? '可清空筛选条件查看全部单据，或直接新建一票。'
+                  : '有真单可直接把发票/箱单/提单拖进上方虚线框；想先体验点右侧「生成 1 票仿真体验样单」，随时可删。'}
+              </p>
+            </div>
+            {!q && direction === 'all' && status === 'all' && (
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => quickFileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 text-xs font-bold"
+                >
+                  <Upload className="w-4 h-4" /> 上传我的真实单据
+                </button>
+                <button
+                  type="button"
+                  disabled={creatingDemo}
+                  onClick={() => void handleCreateDemoSample()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0f294a] hover:bg-blue-900 disabled:opacity-60 text-white! text-xs font-bold shadow-xs"
+                >
+                  {creatingDemo ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-4 h-4 text-amber-300" />
+                  )}
+                  生成 1 票仿真体验样单（30 秒摸熟全流程）
+                </button>
+              </div>
+            )}
           </div>
         ) : (
           <div className="divide-y divide-slate-100">

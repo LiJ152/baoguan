@@ -101,6 +101,18 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [showLeftPanel, setShowLeftPanel] = useState(true);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, []);
 
   // 单据上传与提取状态
   const [docType, setDocType] = useState<'auto' | 'invoice' | 'packing_list' | 'bill_of_lading' | 'contract'>('auto');
@@ -1031,6 +1043,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
 
         <div className="flex items-center gap-2">
           <button
+            type="button"
             onClick={() => void handleAiDeepAudit()}
             disabled={aiAuditLoading}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg"
@@ -1041,32 +1054,62 @@ export const Workspace: React.FC<WorkspaceProps> = ({
           <button
             type="button"
             onClick={() => setShowCopyGuideModal(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white! bg-[#0f294a] hover:bg-slate-800 rounded-lg shadow-xs"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white! bg-[#0f294a] hover:bg-slate-800 rounded-lg shadow-xs"
             title="按单一窗口录入顺序排列，逐栏一键复制，标清已填/默认/待补"
           >
             <ClipboardList className="w-3.5 h-3.5" /> 单一窗口照抄底稿
           </button>
-          <button
-            onClick={() => setShowDraftModal(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg"
-          >
-            <Printer className="w-3.5 h-3.5" /> 预览/打印草单
-          </button>
-          <button
-            onClick={() => void handleExportExcel()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg"
-          >
-            <FileSpreadsheet className="w-3.5 h-3.5" /> 导出单一窗口表
-          </button>
+
+          {/* 精简低频操作收纳进「导出 / 更多」下拉菜单 */}
+          <div className="relative" ref={moreMenuRef}>
+            <button
+              type="button"
+              onClick={() => setMoreMenuOpen((v) => !v)}
+              aria-expanded={moreMenuOpen}
+              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg"
+            >
+              导出 / 更多
+              <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
+            </button>
+            {moreMenuOpen && (
+              <div className="absolute right-0 mt-1.5 w-44 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-40">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setShowDraftModal(true);
+                  }}
+                  className="w-full px-3.5 py-2 text-left text-xs font-medium text-slate-800 hover:bg-slate-50 flex items-center gap-2"
+                >
+                  <Printer className="w-3.5 h-3.5 text-slate-600" /> 预览 / 打印草单
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    void handleExportExcel();
+                  }}
+                  className="w-full px-3.5 py-2 text-left text-xs font-medium text-emerald-800 hover:bg-emerald-50 flex items-center gap-2"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" /> 导出单一窗口表
+                </button>
+                <div className="my-1 border-t border-slate-100" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setShowSaveTplModal(true);
+                  }}
+                  className="w-full px-3.5 py-2 text-left text-xs font-medium text-slate-800 hover:bg-slate-50 flex items-center gap-2"
+                >
+                  <BookmarkPlus className="w-3.5 h-3.5 text-indigo-600" /> 存为常用客户模板
+                </button>
+              </div>
+            )}
+          </div>
+
           <button
             type="button"
-            onClick={() => setShowSaveTplModal(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg"
-            title="存为常用客户模板（自动清空提单号与日期）"
-          >
-            <BookmarkPlus className="w-3.5 h-3.5 text-indigo-600" /> 存为模板
-          </button>
-          <button
             onClick={() => void handleSave()}
             disabled={saving}
             className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white! rounded-lg shadow-xs transition-colors ${
@@ -1078,6 +1121,136 @@ export const Workspace: React.FC<WorkspaceProps> = ({
           </button>
         </div>
       </div>
+
+      {/* 极简「4 步办单自动导航条」：新人顺着亮灯步骤点完就能稳妥录单 */}
+      {(() => {
+        const step1Done =
+          dec.items.length > 0 &&
+          Boolean(
+            dec.domesticConsignee?.trim() || dec.overseasConsignor?.trim() || dec.blNo?.trim()
+          );
+        const step2Done = step1Done && errorCountTotal === 0;
+        const firstIncompleteItemIdx = dec.items.findIndex(
+          (it) =>
+            !/^\d{10}$/.test((it.hsCode || '').replace(/\s+/g, '')) || !it.specModel?.trim()
+        );
+        const step3Done = step1Done && firstIncompleteItemIdx === -1;
+        const currentStep = !step1Done ? 1 : !step2Done ? 2 : !step3Done ? 3 : 4;
+
+        const steps = [
+          {
+            no: 1,
+            label: step1Done ? '1. 单据已录入' : '1. 传单据自动填',
+            done: step1Done,
+            active: currentStep === 1,
+            onClick: () => {
+              setShowLeftPanel(true);
+              if (!step1Done) {
+                fileInputRef.current?.click();
+              } else {
+                onNotify('左侧可继续补传箱单/提单，或直接进入第 2 步清红灯', 'info');
+              }
+            },
+          },
+          {
+            no: 2,
+            label:
+              errorCountTotal > 0
+                ? `2. 清零红灯（剩 ${errorCountTotal} 项）`
+                : '2. 红灯已清零',
+            done: step2Done,
+            active: currentStep === 2,
+            onClick: () => {
+              if (errorCountTotal > 0) {
+                setAuditFilter('error');
+                const firstErr = activeIssues.find((i) => i.severity === 'error');
+                if (firstErr?.fieldPath) locateField(firstErr.fieldPath);
+                onNotify(`已为你筛选出 ${errorCountTotal} 项红灯，可直接点卡片内一键修复或「教我怎么改」`, 'info');
+              } else {
+                setAuditFilter('all');
+                onNotify('所有阻断红灯均已清零！', 'success');
+              }
+            },
+          },
+          {
+            no: 3,
+            label: step3Done ? '3. 税号与要素齐备' : '3. 核对税号与要素',
+            done: step3Done,
+            active: currentStep === 3,
+            onClick: () => {
+              if (dec.items.length === 0) {
+                addItem();
+                onNotify('已为你新增 1 行商品，请填写 10 位 HS 编码和规格型号', 'info');
+              } else if (firstIncompleteItemIdx >= 0) {
+                const target = dec.items[firstIncompleteItemIdx];
+                const missHs = !/^\d{10}$/.test((target.hsCode || '').replace(/\s+/g, ''));
+                locateField(`item.${firstIncompleteItemIdx}.${missHs ? 'hsCode' : 'specModel'}`);
+                onNotify(
+                  missHs
+                    ? `第 ${firstIncompleteItemIdx + 1} 项缺少 10 位 HS 编码，可点该行「从 HS 库速选」`
+                    : `第 ${firstIncompleteItemIdx + 1} 项缺少规范申报要素，可点该行「要素结构化拼装」`,
+                  'info'
+                );
+              } else {
+                locateField('items');
+                onNotify('全部商品 10 位编码与申报要素已齐备，可直接打开照抄底稿', 'success');
+              }
+            },
+          },
+          {
+            no: 4,
+            label: '4. 打开照抄底稿录单',
+            done: false,
+            active: currentStep === 4,
+            onClick: () => setShowCopyGuideModal(true),
+          },
+        ];
+
+        return (
+          <div
+            data-workflow-stepper="true"
+            className="bg-slate-50/90 border-b border-slate-200 px-4 py-1.5 flex items-center justify-between gap-2 overflow-x-auto shrink-0"
+          >
+            <div className="flex items-center gap-1.5 min-w-max">
+              <span className="text-xs font-bold text-slate-600 mr-1 hidden xl:inline">
+                办单向导：
+              </span>
+              {steps.map((st, idx) => (
+                <React.Fragment key={st.no}>
+                  <button
+                    type="button"
+                    onClick={st.onClick}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                      st.active
+                        ? st.no === 4
+                          ? 'bg-[#0f294a] text-white! shadow-xs'
+                          : 'bg-blue-600 text-white! shadow-xs'
+                        : st.done
+                          ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100'
+                          : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {st.done && !st.active && (
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    )}
+                    <span>{st.label}</span>
+                  </button>
+                  {idx < steps.length - 1 && (
+                    <span className="text-slate-400 text-xs select-none">→</span>
+                  )}
+                </React.Fragment>
+              ))}
+            </div>
+            <div className="text-xs text-slate-600 hidden lg:block shrink-0">
+              {currentStep === 4
+                ? '全部就绪，点击「4. 打开照抄底稿录单」直接照抄进单一窗口'
+                : currentStep === 2
+                  ? '点右侧卡片「一键修复」或「教我怎么改」快速消红灯'
+                  : '顺着蓝色高亮步骤点完即可轻松出单'}
+            </div>
+          </div>
+        );
+      })()}
 
       {recoverableDraft && (
         <div className="bg-amber-50 border-b border-amber-200 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950 shrink-0">
