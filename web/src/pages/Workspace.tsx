@@ -78,7 +78,8 @@ function isEvidenceReminderIssue(issue: AuditIssue): boolean {
     issue.code.startsWith('ITEM_QUARANTINE_') ||
     issue.code.startsWith('ITEM_REIMPORT_CN_') ||
     issue.code === 'WT_RATIO_HIGH' ||
-    issue.code === 'INCOTERM_EXP_CIF_NO_DEDUCT'
+    issue.code === 'INCOTERM_EXP_CIF_NO_DEDUCT' ||
+    issue.code === 'HDR_BLNO_MISSING'
   );
 }
 
@@ -1831,10 +1832,21 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-slate-600 mb-1">提运单号 (B/L / AWB) *</label>
+                <label className="block text-slate-600 mb-1">
+                  {dec.transportMode === '公路运输'
+                    ? '公路舱单 / 载货清单号 / CMR'
+                    : dec.transportMode === '铁路运输'
+                      ? '铁路运单号（班列运单）*'
+                      : '提运单号 (B/L / AWB) *'}
+                </label>
                 <input
                   data-field="header.blNo"
                   value={dec.blNo}
+                  placeholder={
+                    dec.transportMode === '公路运输'
+                      ? '如六联单号 / 公路舱单号 / CMR'
+                      : undefined
+                  }
                   onChange={(e) => updateHeader('blNo', e.target.value)}
                   className={fieldCls(
                     'header.blNo',
@@ -1866,9 +1878,20 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                 </select>
               </div>
               <div>
-                <label className="block text-slate-600 mb-1">运输工具名称及航次</label>
+                <label className="block text-slate-600 mb-1">
+                  {dec.transportMode === '公路运输'
+                    ? '车牌号 / 跨境车次'
+                    : dec.transportMode === '铁路运输'
+                      ? '列车车次 / 班列号'
+                      : '运输工具名称及航次'}
+                </label>
                 <input
                   value={dec.vesselName}
+                  placeholder={
+                    dec.transportMode === '公路运输'
+                      ? '如粤Z港牌或跨境汽运车牌号'
+                      : undefined
+                  }
                   onChange={(e) => updateHeader('vesselName', e.target.value)}
                   className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5"
                 />

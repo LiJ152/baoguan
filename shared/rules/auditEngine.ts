@@ -133,13 +133,21 @@ export function runDeclarationAudit(declaration: Declaration): AuditReport {
   }
 
   if (!declaration.blNo?.trim()) {
+    const isRoad = declaration.transportMode === '公路运输';
+    const isRail = declaration.transportMode === '铁路运输';
     push(
       'HDR_BLNO_MISSING',
-      'error',
+      isRoad ? 'warning' : 'error',
       '必填完整性',
-      '缺少提运单号',
-      '表头「提运单号」未填写，舱单无法比对。',
-      '请核对海运提单号（B/L）或空运主/分运单号（AWB）并准确填入。',
+      isRoad ? '未填公路舱单/载货清单号' : '缺少提运单号',
+      isRoad
+        ? '当前为公路陆运，表头「提运单号」为空；如口岸启用电子公路舱单或中港六联单，未填将无法捆绑核放。'
+        : '表头「提运单号」未填写，舱单无法比对。',
+      isRoad
+        ? '如走中港车/陆路口岸电子舱单，请填写公路舱单号、载货清单号（六联单号）或 CMR 运单号；若口岸确无需填报可核实后留空。'
+        : isRail
+          ? '请填写铁路运单号（如中欧/中亚班列运单号）。'
+          : '请核对海运提单号（B/L）或空运主/分运单号（AWB）并准确填入。',
       'header.blNo'
     );
   }

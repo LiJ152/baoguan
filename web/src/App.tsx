@@ -320,6 +320,7 @@ export const App: React.FC = () => {
         ...(defaults.entryPort
           ? { entryPort: defaults.entryPort, declarePort: defaults.entryPort }
           : {}),
+        ...(defaults.transportMode ? { transportMode: defaults.transportMode } : {}),
       });
       notify(`已新建自由练习单：${created.internalNo}`, 'success');
       handleOpenFreeWorkspace(created.id);
@@ -437,7 +438,7 @@ export const App: React.FC = () => {
         {
           key: 'workflow',
           label: '报关全流程',
-          shortTip: '海运/空运 · 进/出口 4 套实战流程清单与排序小测',
+          shortTip: '陆运/海运/空运 · 进/出口 6 套实战流程清单与排序小测',
           icon: Compass,
           active: tab === 'workflow',
           onClick: () => navigateAndCloseMobile(() => setTab('workflow')),

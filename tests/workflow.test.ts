@@ -5,10 +5,17 @@ import {
 } from '../shared/training/customsWorkflow.js';
 
 describe('报关全流程实战沙盘 (customsWorkflow)', () => {
-  it('覆盖海运进口、空运进口、海运出口、空运出口 4 套场景，每套 7 步完整字段', () => {
-    expect(CUSTOMS_WORKFLOW_SCENARIOS.length).toBe(4);
+  it('覆盖陆运、海运、空运共 6 套进/出口场景，且陆运排在最前面', () => {
+    expect(CUSTOMS_WORKFLOW_SCENARIOS.length).toBe(6);
     const ids = CUSTOMS_WORKFLOW_SCENARIOS.map((s) => s.id);
-    expect(ids).toEqual(['sea_import', 'air_import', 'sea_export', 'air_export']);
+    expect(ids).toEqual([
+      'land_import',
+      'land_export',
+      'sea_import',
+      'air_import',
+      'sea_export',
+      'air_export',
+    ]);
 
     for (const sc of CUSTOMS_WORKFLOW_SCENARIOS) {
       expect(sc.steps.length).toBe(7);

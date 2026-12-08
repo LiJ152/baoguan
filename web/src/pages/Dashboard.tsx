@@ -29,6 +29,7 @@ import {
   DeclarationStatus,
   DeclarationTemplate,
   HsLibraryEntry,
+  TRANSPORT_MODES,
 } from '@shared/types/index.js';
 import { api, DeclarationWithSummary } from '../api';
 import { SaveTemplateModal } from '../components/SaveTemplateModal';
@@ -125,6 +126,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       domesticConsignee: draftDefaults.domesticConsignee.trim(),
       domesticCreditCode: draftDefaults.domesticCreditCode.trim().toUpperCase(),
       entryPort: draftDefaults.entryPort.trim() || '2200 上海海关',
+      transportMode: draftDefaults.transportMode || '公路运输',
     };
     if (currentUserId) saveMyDefaultCompany(currentUserId, clean);
     setMyDefaults(clean);
@@ -280,6 +282,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         ...(myDefaults.entryPort
           ? { entryPort: myDefaults.entryPort, declarePort: myDefaults.entryPort }
           : {}),
+        ...(myDefaults.transportMode ? { transportMode: myDefaults.transportMode } : {}),
       });
       const extractRes =
         fileList.length === 1
@@ -379,6 +382,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   {myDefaults.entryPort && (
                     <span className="text-slate-600 ml-2">· {myDefaults.entryPort}</span>
                   )}
+                  {myDefaults.transportMode && (
+                    <span className="text-blue-700 font-medium ml-2">· {myDefaults.transportMode}</span>
+                  )}
                   <span className="text-emerald-700 font-medium ml-2">（新建/识单自动带出）</span>
                 </div>
               ) : (
@@ -413,7 +419,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 收起
               </button>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
               <div>
                 <label className="block text-slate-600 font-medium mb-1">境内收发货人（本公司中文全称）*</label>
                 <input
@@ -441,9 +447,25 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 <input
                   value={draftDefaults.entryPort}
                   onChange={(e) => setDraftDefaults((d) => ({ ...d, entryPort: e.target.value }))}
-                  placeholder="例如：2200 上海海关"
+                  placeholder="例如：5301 皇岗海关 / 7207 友谊关"
                   className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm focus:outline-none focus:border-blue-500"
                 />
+              </div>
+              <div>
+                <label className="block text-slate-600 font-medium mb-1">常用运输方式</label>
+                <select
+                  value={draftDefaults.transportMode || '公路运输'}
+                  onChange={(e) =>
+                    setDraftDefaults((d) => ({ ...d, transportMode: e.target.value }))
+                  }
+                  className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm bg-white focus:outline-none focus:border-blue-500"
+                >
+                  {TRANSPORT_MODES.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
             <div className="flex items-center justify-end gap-2">

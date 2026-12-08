@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Truck,
   Ship,
   Plane,
   CheckCircle2,
@@ -42,7 +43,7 @@ export const CustomsWorkflowLab: React.FC<CustomsWorkflowLabProps> = ({
   onNavigateTool,
   onNotify,
 }) => {
-  const [scenarioId, setScenarioId] = useState<WorkflowScenarioId>('sea_import');
+  const [scenarioId, setScenarioId] = useState<WorkflowScenarioId>('land_import');
   const [mode, setMode] = useState<'guide' | 'quiz'>('guide');
   const [activeStepIdx, setActiveStepIdx] = useState(0);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -69,7 +70,7 @@ export const CustomsWorkflowLab: React.FC<CustomsWorkflowLabProps> = ({
 
   // 顺序通关小测状态
   const [quizPool, setQuizPool] = useState<WorkflowStepItem[]>(() =>
-    buildShuffledWorkflowQuiz('sea_import')
+    buildShuffledWorkflowQuiz('land_import')
   );
   const [pickedOrder, setPickedOrder] = useState<number[]>([]); // 按点击顺序存 stepNo
   const [quizSubmitted, setQuizSubmitted] = useState(false);
@@ -184,10 +185,10 @@ export const CustomsWorkflowLab: React.FC<CustomsWorkflowLabProps> = ({
           <div className="min-w-0">
             <h1 className="text-lg font-bold text-slate-950 flex items-center gap-2">
               <Compass className="w-5 h-5 text-blue-600 shrink-0" />
-              报关全流程实战沙盘（海运/空运 · 进/出口）
+              报关全流程实战沙盘（陆运 / 海运 / 空运）
             </h1>
             <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-              先看透一票货从接单、审单、申报、缴税/查验到提货/退税的完整节奏，支持跟单逐项打勾防漏与 2 分钟流程顺序小测
+              优先覆盖公路陆路口岸进/出口，并兼顾海运、空运全节奏——支持跟单逐项打勾防漏、一键复制催单话术与 2 分钟流程顺序小测
             </p>
           </div>
 
@@ -222,11 +223,11 @@ export const CustomsWorkflowLab: React.FC<CustomsWorkflowLabProps> = ({
           </div>
         </div>
 
-        {/* 4 套真实场景切换胶囊（手机 2x2，桌面 4 列） */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+        {/* 6 套真实场景切换胶囊（陆运优先，手机 2x3，桌面 3x2） */}
+        <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5">
           {CUSTOMS_WORKFLOW_SCENARIOS.map((sc) => {
             const active = sc.id === scenario.id;
-            const Icon = sc.transport === 'sea' ? Ship : Plane;
+            const Icon = sc.transport === 'land' ? Truck : sc.transport === 'sea' ? Ship : Plane;
             return (
               <button
                 key={sc.id}
@@ -240,9 +241,20 @@ export const CustomsWorkflowLab: React.FC<CustomsWorkflowLabProps> = ({
                     : 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-white hover:border-blue-300'
                 }`}
               >
-                <div className="flex items-center gap-1.5 text-xs font-bold">
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <span className="truncate">{sc.name}</span>
+                <div className="flex items-center justify-between gap-1.5 text-xs font-bold">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{sc.name}</span>
+                  </div>
+                  {sc.transport === 'land' && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-xs font-bold shrink-0 ${
+                        active ? 'bg-amber-400 text-slate-950' : 'bg-amber-100 text-amber-900'
+                      }`}
+                    >
+                      主力
+                    </span>
+                  )}
                 </div>
                 <div
                   className={`text-xs mt-1 line-clamp-1 ${

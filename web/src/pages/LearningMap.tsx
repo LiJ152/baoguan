@@ -265,7 +265,7 @@ export const LearningMap: React.FC<LearningMapProps> = ({
             onClick={() => (onOpenWorkflow ? onOpenWorkflow() : onOpenKnowledge('flow'))}
             className="text-xs font-semibold text-blue-700 hover:underline inline-flex items-center gap-1"
           >
-            <BookOpen className="w-3.5 h-3.5" /> 零基础先看海/空运报关全流程沙盘 →
+            <BookOpen className="w-3.5 h-3.5" /> 零基础先看陆/海/空运报关全流程沙盘 →
           </button>
         </div>
 

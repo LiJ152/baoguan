@@ -4,6 +4,7 @@ export interface DefaultCompanyProfile {
   domesticConsignee: string;
   domesticCreditCode: string;
   entryPort: string;
+  transportMode?: string;
 }
 
 const STORAGE_PREFIX = 'tg_my_company_defaults_v1_';
@@ -17,11 +18,12 @@ export function loadMyDefaultCompany(
       const raw = window.localStorage.getItem(`${STORAGE_PREFIX}${userId}`);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<DefaultCompanyProfile>;
-        if (parsed.domesticConsignee || parsed.domesticCreditCode || parsed.entryPort) {
+        if (parsed.domesticConsignee || parsed.domesticCreditCode || parsed.entryPort || parsed.transportMode) {
           return {
             domesticConsignee: String(parsed.domesticConsignee || '').trim(),
             domesticCreditCode: String(parsed.domesticCreditCode || '').trim().toUpperCase(),
             entryPort: String(parsed.entryPort || settings?.defaultEntryPort || '2200 上海海关').trim(),
+            transportMode: String(parsed.transportMode || '公路运输').trim(),
           };
         }
       }
@@ -37,6 +39,7 @@ export function loadMyDefaultCompany(
     domesticConsignee: firstDomestic?.name?.trim() || '',
     domesticCreditCode: firstDomestic?.creditCode?.trim().toUpperCase() || '',
     entryPort: settings?.defaultEntryPort || '2200 上海海关',
+    transportMode: '公路运输',
   };
 }
 
@@ -48,6 +51,7 @@ export function saveMyDefaultCompany(userId: string, profile: DefaultCompanyProf
         domesticConsignee: profile.domesticConsignee.trim(),
         domesticCreditCode: profile.domesticCreditCode.trim().toUpperCase(),
         entryPort: profile.entryPort.trim(),
+        transportMode: (profile.transportMode || '公路运输').trim(),
       })
     );
   } catch {
