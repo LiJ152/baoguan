@@ -102,6 +102,10 @@ export const App: React.FC = () => {
   const [drillFocusCategory, setDrillFocusCategory] = useState<string | undefined>(undefined);
   const [knowledgeSubTab, setKnowledgeSubTab] = useState<KnowledgeSubTab>('flow');
   const [activeDecId, setActiveDecId] = useState<string | null>(null);
+  const [workspaceLaunchOpts, setWorkspaceLaunchOpts] = useState<{
+    autoOpenCopyGuide?: boolean;
+    missingToConfirm?: string[];
+  }>({});
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [hsLibrary, setHsLibrary] = useState<HsLibraryEntry[]>([]);
   const [mentorContext, setMentorContext] = useState<{
@@ -239,8 +243,12 @@ export const App: React.FC = () => {
     setTab('crisis_drill');
   };
 
-  const handleOpenFreeWorkspace = (id: string) => {
+  const handleOpenFreeWorkspace = (
+    id: string,
+    opts?: { autoOpenCopyGuide?: boolean; missingToConfirm?: string[] }
+  ) => {
     setActiveDecId(id);
+    setWorkspaceLaunchOpts(opts || {});
     setTab('free_workspace');
     refreshHs();
   };
@@ -586,6 +594,8 @@ export const App: React.FC = () => {
                 hsCount={hsLibrary.length}
                 isAdmin={isAdmin}
                 currentUserId={currentUser.id}
+                settings={settings}
+                hsLibrary={hsLibrary}
                 onOpenWorkspace={handleOpenFreeWorkspace}
                 onCreateNew={handleCreateFreeNew}
                 onNotify={notify}
@@ -600,7 +610,10 @@ export const App: React.FC = () => {
             isAdmin={isAdmin}
             settings={settings}
             hsLibrary={hsLibrary}
+            autoOpenCopyGuide={Boolean(workspaceLaunchOpts.autoOpenCopyGuide)}
+            initialMissingToConfirm={workspaceLaunchOpts.missingToConfirm}
             onBack={() => {
+              setWorkspaceLaunchOpts({});
               setToolSubTab('free_dashboard');
               setTab('tools');
             }}

@@ -11,6 +11,8 @@ import {
   Printer,
   ClipboardList,
   ArrowUpRight,
+  SlidersHorizontal,
+  Wand2,
 } from 'lucide-react';
 import { AuditReport, Declaration, TaxCalculationResult } from '@shared/types/index.js';
 import { deriveAttachedDocsChecklist } from '@shared/training/learningLibrary.js';
@@ -24,6 +26,8 @@ interface CopyGuideModalProps {
   missingFromAi?: string[];
   onClose: () => void;
   onLocateField: (fieldPath: string) => void;
+  onQuickPatchHeader: (patch: Partial<Declaration>, noticeMsg: string) => void;
+  onOpenSpecModal: (itemIndex: number) => void;
   onOpenDraftPreview: () => void;
   onExportExcel: () => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
@@ -53,6 +57,8 @@ export const CopyGuideModal: React.FC<CopyGuideModalProps> = ({
   missingFromAi = [],
   onClose,
   onLocateField,
+  onQuickPatchHeader,
+  onOpenSpecModal,
   onOpenDraftPreview,
   onExportExcel,
   onNotify,
@@ -497,6 +503,35 @@ export const CopyGuideModal: React.FC<CopyGuideModalProps> = ({
                         {row.value || '（空 · 需人工补充）'}
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
+                        {row.id === 'marksAndRemarks' &&
+                          dec.packageType.includes('天然木') &&
+                          !/IPPC/i.test(dec.marksAndRemarks || '') && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const cur = (dec.marksAndRemarks || '').trim();
+                                const next = cur && cur !== 'N/M' ? `${cur}；已加施IPPC标识` : '已加施IPPC标识';
+                                onQuickPatchHeader({ marksAndRemarks: next }, '已一键补全「已加施IPPC标识」并自动保存');
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-amber-900 bg-amber-100 hover:bg-amber-200 border border-amber-300 rounded-md whitespace-nowrap"
+                            >
+                              <Wand2 className="w-3 h-3" /> 补 IPPC 声明
+                            </button>
+                          )}
+                        {row.id === 'consumptionUnit' && !dec.consumptionUnit && dec.domesticConsignee && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onQuickPatchHeader(
+                                { consumptionUnit: dec.domesticConsignee },
+                                '已将消费使用/生产销售单位同步为境内收发货人并保存'
+                              )
+                            }
+                            className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md whitespace-nowrap"
+                          >
+                            <Wand2 className="w-3 h-3" /> 同境内收发货人
+                          </button>
+                        )}
                         {row.status === 'missing' && row.fieldPath && (
                           <button
                             type="button"
@@ -596,6 +631,14 @@ export const CopyGuideModal: React.FC<CopyGuideModalProps> = ({
                           >
                             {specBytes} / 255 字节
                           </span>
+                          <button
+                            type="button"
+                            onClick={() => onOpenSpecModal(idx)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-md whitespace-nowrap"
+                            title="不关闭底稿，就地微调或补齐品牌类型与申报要素并自动保存"
+                          >
+                            <SlidersHorizontal className="w-3 h-3" /> 拼装/微调要素
+                          </button>
                           <button
                             type="button"
                             onClick={() => void copyText(`item_spec_${idx}`, it.specModel, '规格型号')}

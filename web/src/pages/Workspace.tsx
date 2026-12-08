@@ -44,12 +44,18 @@ import { SpecElementModal } from '../components/SpecElementModal';
 import { DraftPreviewModal } from '../components/DraftPreviewModal';
 import { SaveTemplateModal } from '../components/SaveTemplateModal';
 import { CopyGuideModal } from '../components/CopyGuideModal';
+import {
+  enrichItemsFromTariff2026,
+  mergeExtractionIntoDeclaration,
+} from '../utils/declarationMerger';
 
 interface WorkspaceProps {
   declarationId: string;
   isAdmin?: boolean;
   settings: AppSettings | null;
   hsLibrary: HsLibraryEntry[];
+  autoOpenCopyGuide?: boolean;
+  initialMissingToConfirm?: string[];
   onBack: () => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
@@ -59,6 +65,8 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   isAdmin = false,
   settings,
   hsLibrary,
+  autoOpenCopyGuide = false,
+  initialMissingToConfirm,
   onBack,
   onNotify,
 }) => {
@@ -68,10 +76,12 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   const [showLeftPanel, setShowLeftPanel] = useState(true);
 
   // 单据上传与提取状态
-  const [docType, setDocType] = useState<'invoice' | 'packing_list' | 'bill_of_lading' | 'contract'>('invoice');
+  const [docType, setDocType] = useState<'auto' | 'invoice' | 'packing_list' | 'bill_of_lading' | 'contract'>('auto');
   const [extractMode, setExtractMode] = useState<'file' | 'text'>('file');
   const [pastedText, setPastedText] = useState('');
   const [extracting, setExtracting] = useState(false);
+  const [extractStageText, setExtractStageText] = useState('');
+  const [dragOverLeft, setDragOverLeft] = useState(false);
   const [lastExtract, setLastExtract] = useState<ExtractResponse | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -130,6 +140,9 @@ export const Workspace: React.FC<WorkspaceProps> = ({
         setDec(loaded);
         const snap = JSON.stringify(loaded);
         savedSnapshotRef.current = snap;
+        if (autoOpenCopyGuide) {
+          setShowCopyGuideModal(true);
+        }
         try {
           const cached = window.sessionStorage.getItem(draftStorageKey);
           if (cached && cached !== snap) {
@@ -303,6 +316,22 @@ export const Workspace: React.FC<WorkspaceProps> = ({
     }
   };
 
+  const persistDeclarationSilently = async (nextDec: Declaration) => {
+    try {
+      const saved = await api.updateDeclaration(nextDec.id, nextDec);
+      savedSnapshotRef.current = JSON.stringify(saved);
+      try {
+        window.sessionStorage.removeItem(draftStorageKey);
+      } catch {
+        // ignore
+      }
+      setRecoverableDraft(null);
+      setDec((cur) => (cur && cur.id === saved.id ? saved : cur));
+    } catch {
+      // 静默保存失败时仍保留前端未保存状态提示，不打断用户操作
+    }
+  };
+
   const handleFilesUpload = async (fileList: File[]) => {
     if (fileList.length === 0) return;
     if (fileList.length > 6) {
@@ -310,9 +339,22 @@ export const Workspace: React.FC<WorkspaceProps> = ({
       return;
     }
     setExtracting(true);
+    const hasImageOrPdf = fileList.some((f) => /\.(png|jpe?g|webp|bmp|pdf)$/i.test(f.name));
+    setExtractStageText(`第 1 步/共 3 步：正在上传 ${fileList.length} 份单据...`);
+    const t1 = window.setTimeout(() => {
+      setExtractStageText(
+        hasImageOrPdf
+          ? '第 2 步/共 3 步：本地 OCR 正在识别图片/扫描 PDF 表格文字...'
+          : '第 2 步/共 3 步：正在解析单据文本内容...'
+      );
+    }, 2000);
+    const t2 = window.setTimeout(() => {
+      setExtractStageText('第 3 步/共 3 步：DeepSeek 正在合并填表与交叉核对，约需 5~10 秒，请勿刷新...');
+    }, 6500);
+
     try {
       const res =
-        fileList.length === 1
+        fileList.length === 1 && docType !== 'auto'
           ? await api.extractDocument(fileList[0], dec.direction, docType)
           : await api.extractDocumentBundle(fileList, dec.direction);
       setLastExtract(res);
@@ -338,15 +380,18 @@ export const Workspace: React.FC<WorkspaceProps> = ({
         onNotify(
           res.extraction.rawSummary ||
             (fileList.length > 1
-              ? `已完成 ${fileList.length} 份单据「三单合一」提取，请点一键回填`
-              : '单据智能提取完成，请核对后点击一键回填'),
+              ? `已完成 ${fileList.length} 份单据「三单合一」提取，请点下方回填`
+              : '单据智能提取完成，请点下方回填'),
           'success'
         );
       }
     } catch (err) {
       onNotify(err instanceof Error ? err.message : '单据上传解析失败', 'error');
     } finally {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
       setExtracting(false);
+      setExtractStageText('');
     }
   };
 
@@ -357,8 +402,10 @@ export const Workspace: React.FC<WorkspaceProps> = ({
       return;
     }
     setExtracting(true);
+    setExtractStageText('DeepSeek 正在解析粘贴的单据文字...');
     try {
-      const res = await api.extractDocumentText(clean, dec.direction, docType);
+      const resolvedType = docType === 'auto' ? 'invoice' : docType;
+      const res = await api.extractDocumentText(clean, dec.direction, resolvedType);
       setLastExtract(res);
       if (res.extraction.notice) {
         onNotify(res.extraction.notice, 'info');
@@ -369,130 +416,36 @@ export const Workspace: React.FC<WorkspaceProps> = ({
       onNotify(err instanceof Error ? err.message : '文字解析失败', 'error');
     } finally {
       setExtracting(false);
+      setExtractStageText('');
     }
   };
 
-  const applyExtraction = (mode: 'all' | 'crosscheck_only') => {
-    if (!lastExtract) return;
-    const { headerPatch, items, crossCheck } = lastExtract.extraction;
-    setDec((prev) => {
-      if (!prev) return prev;
-      const mergedCrossCheck = {
-        ...(prev.crossCheck || {}),
-        ...(crossCheck || {}),
-      };
-
-      if (mode === 'crosscheck_only') {
-        return { ...prev, crossCheck: mergedCrossCheck };
-      }
-
-      // 合并非空表头字段，并自动联动汇率与运保币制（避免 EUR 单据错用 USD 汇率算错税）
-      const nextHeader: Partial<Declaration> = {};
-      for (const [k, v] of Object.entries(headerPatch)) {
-        if (v !== '' && v !== null && v !== undefined && v !== 0) {
-          (nextHeader as Record<string, unknown>)[k] = v;
-        }
-      }
-      if (nextHeader.packageType) {
-        nextHeader.packageType = normalizePackageType(String(nextHeader.packageType));
-      }
-      const nextCurrency = String(nextHeader.currency || prev.currency || 'USD').toUpperCase();
-      if (nextHeader.currency && nextCurrency !== prev.currency) {
-        const mappedRate = settings?.defaultCurrencyRates?.[nextCurrency];
-        if (mappedRate && !nextHeader.exchangeRate) {
-          nextHeader.exchangeRate = mappedRate;
-        }
-        if (!nextHeader.freightCurrency) nextHeader.freightCurrency = nextCurrency;
-        if (!nextHeader.insuranceCurrency) nextHeader.insuranceCurrency = nextCurrency;
-      }
-
-      const mappedItems: DeclarationItem[] =
-        items && items.length > 0
-          ? items.map((it, idx) => {
-              const cleanHs = String(it.hsCode || '').replace(/\s+/g, '');
-              const matchedHs = hsLibrary.find((h) => h.hsCode === cleanHs);
-              const qtyNum = Number(it.qty) || 1;
-              const unitStr = it.unit || matchedHs?.legalUnit1 || '件';
-              const legalUnit1 = matchedHs?.legalUnit1 || it.legalUnit1 || '千克';
-              const isWeightLegalUnit = /千克|公斤|克|KG/i.test(legalUnit1);
-              const computedLegalQty1 = isWeightLegalUnit
-                ? Number(it.netWeight || it.legalQty1 || qtyNum) || 1
-                : qtyNum;
-              const cTaxRate = matchedHs?.consumptionTaxRate ?? Number(it.consumptionTaxRate || 0);
-              return {
-                id: `item-ai-${Date.now()}-${idx}`,
-                itemNo: idx + 1,
-                hsCode: cleanHs,
-                name: it.name || matchedHs?.name || '待确认品名',
-                enName: it.enName || matchedHs?.enName || '',
-                specModel: it.specModel || '',
-                qty: qtyNum,
-                unit: unitStr,
-                legalQty1: computedLegalQty1,
-                legalUnit1,
-                legalUnit2: matchedHs?.legalUnit2 || it.legalUnit2 || '',
-                unitPrice: Number(it.unitPrice) || 0,
-                totalPrice: Number(it.totalPrice) || 0,
-                currency: it.currency || nextCurrency,
-                netWeight: Number(it.netWeight) || 0,
-                originCountry:
-                  it.originCountry || (prev.direction === 'import' ? String(nextHeader.originOrDestCountry || prev.originOrDestCountry) : '中国'),
-                destinationCountry:
-                  it.destinationCountry || (prev.direction === 'import' ? '中国' : String(nextHeader.originOrDestCountry || prev.originOrDestCountry)),
-                dutyMode: '照章征税',
-                mfnDutyRate: matchedHs ? matchedHs.mfnDutyRate : Number(it.mfnDutyRate) || 0,
-                vatRate: matchedHs ? matchedHs.vatRate : Number(it.vatRate ?? 13),
-                consumptionTaxRate: cTaxRate,
-                consumptionTaxMode: cTaxRate > 0 ? 'ad_valorem' : 'none',
-                regulatoryConditions: matchedHs?.regulatoryConditions || it.regulatoryConditions || '',
-                quarantineCategories: matchedHs?.quarantineCategories || it.quarantineCategories || '',
-                aiConfidence: it.aiConfidence,
-              };
-            })
-          : prev.items;
-
-      return {
-        ...prev,
-        ...nextHeader,
-        items: mappedItems,
-        crossCheck: mergedCrossCheck,
-      };
+  const applyExtraction = (mode: 'all' | 'crosscheck_only', openCopyGuide = false) => {
+    if (!lastExtract || !dec) return;
+    const merged = mergeExtractionIntoDeclaration(dec, lastExtract, {
+      mode,
+      settings,
+      hsLibrary,
     });
+    setDec(merged);
+    if (openCopyGuide) {
+      setShowCopyGuideModal(true);
+    }
     onNotify(
       mode === 'all'
-        ? '已将提取结果回填到报关单并触发实时审单，可点击顶部「单一窗口照抄底稿」逐栏照抄'
-        : '已同步至三单一致性核对表',
+        ? '已回填报关单并自动保存至台账（可直接对照单一窗口照抄底稿）'
+        : '已同步至三单一致性核对表并自动保存',
       'success'
     );
 
-    // 异步兜底：对于未命中 104 条公司库的商品 HS 编码，自动查 2026 全量 8,972 条税则库补齐法定单位与增值税率
-    if (mode === 'all' && items && items.length > 0) {
-      items.forEach((it, idx) => {
-        const cleanHs = String(it.hsCode || '').replace(/\D/g, '');
-        if (cleanHs.length >= 8 && !hsLibrary.some((h) => h.hsCode === cleanHs)) {
-          void api
-            .lookupTariffByCode(cleanHs)
-            .then((tariff) => {
-              setDec((prev) => {
-                if (!prev || !prev.items[idx]) return prev;
-                const cur = prev.items[idx];
-                if ((cur.hsCode || '').replace(/\D/g, '') !== cleanHs) return prev;
-                const nextItems = [...prev.items];
-                const isWeightUnit = /千克|公斤|克|KG/i.test(tariff.legalUnit1);
-                nextItems[idx] = {
-                  ...cur,
-                  legalUnit1: tariff.legalUnit1 || cur.legalUnit1,
-                  legalQty1: isWeightUnit ? Number(cur.netWeight || cur.qty || 1) : Number(cur.qty || 1),
-                  vatRate: tariff.vatRate,
-                  mfnDutyRate: cur.mfnDutyRate > 0 ? cur.mfnDutyRate : tariff.mfnDutyRate,
-                };
-                return { ...prev, items: nextItems };
-              });
-            })
-            .catch(() => {});
-        }
-      });
-    }
+    void (async () => {
+      const finalDec =
+        mode === 'all' ? await enrichItemsFromTariff2026(merged, hsLibrary) : merged;
+      if (finalDec !== merged) {
+        setDec(finalDec);
+      }
+      await persistDeclarationSilently(finalDec);
+    })();
   };
 
   const locateField = (fieldPath?: string) => {
@@ -739,19 +692,37 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                 </div>
               </div>
 
-              <select
-                value={docType}
-                onChange={(e) => setDocType(e.target.value as typeof docType)}
-                className="w-full text-xs border border-slate-300 rounded-lg px-2 py-1.5 bg-white"
-              >
-                <option value="invoice">商业发票 (Invoice)</option>
-                <option value="packing_list">装箱单 (Packing List)</option>
-                <option value="bill_of_lading">提运单 (B/L / AWB)</option>
-                <option value="contract">外贸合同 (Contract)</option>
-              </select>
+              {extractMode === 'text' && (
+                <select
+                  value={docType}
+                  onChange={(e) => setDocType(e.target.value as typeof docType)}
+                  className="w-full text-xs border border-slate-300 rounded-lg px-2 py-1.5 bg-white"
+                >
+                  <option value="auto">自动判断单据类型（推荐）</option>
+                  <option value="invoice">商业发票 (Invoice)</option>
+                  <option value="packing_list">装箱单 (Packing List)</option>
+                  <option value="bill_of_lading">提运单 (B/L / AWB)</option>
+                  <option value="contract">外贸合同 (Contract)</option>
+                </select>
+              )}
 
               {extractMode === 'file' ? (
-                <>
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDragOverLeft(true);
+                  }}
+                  onDragLeave={() => setDragOverLeft(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDragOverLeft(false);
+                    const dropped = Array.from(e.dataTransfer.files || []);
+                    if (dropped.length > 0) void handleFilesUpload(dropped);
+                  }}
+                  className={`rounded-xl border border-dashed p-2.5 space-y-2 transition-colors ${
+                    dragOverLeft ? 'border-blue-500 bg-blue-50/70' : 'border-slate-300 bg-slate-50/50'
+                  }`}
+                >
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
@@ -759,7 +730,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                     className="w-full px-3 py-2 text-xs font-semibold text-white! bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg inline-flex items-center justify-center gap-1.5"
                   >
                     {extracting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-                    {extracting ? '正在识图并提取单据...' : '上传单据（可多选发票+箱单+提单）'}
+                    {extracting ? '正在识图并提取单据...' : '拖入或选单据（可多选三单合一）'}
                   </button>
                   <input
                     ref={fileInputRef}
@@ -773,14 +744,20 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                       e.target.value = '';
                     }}
                   />
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    {settings?.visionConfigured
-                      ? '已就绪视觉大模型：支持多选发票+箱单+提单（照片/扫描PDF/Excel）一次合并填单。'
-                      : settings?.localOcrAvailable
-                        ? '已启用免费本地 OCR + DeepSeek：支持直接多选发票、箱单、提单（拍照图 / 扫描 PDF / 文字 PDF / Excel）一次性三单合一填单。'
-                        : '当前为纯文本模式：支持多选 Excel / 可复制文字 PDF，或切「粘文字」粘贴单据内容。'}
-                  </p>
-                </>
+                  {extracting && extractStageText ? (
+                    <div className="text-xs text-blue-800 bg-blue-50 border border-blue-200 rounded-lg px-2.5 py-2 leading-relaxed font-medium">
+                      {extractStageText}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      {settings?.visionConfigured
+                        ? '自动识别单据角色：支持拖入或多选发票+箱单+提单（照片/扫描PDF/Excel）一次合并。'
+                        : settings?.localOcrAvailable
+                          ? '已启用免费本地 OCR + DeepSeek：自动分辨发票/箱单/提单，直接多选拍照图、扫描 PDF 或 Excel 即可三单合一。'
+                          : '自动识别单据类型：支持多选 Excel / 可复制文字 PDF，或切「粘文字」粘贴内容。'}
+                    </p>
+                  )}
+                </div>
               ) : (
                 <div className="space-y-2">
                   <textarea
@@ -860,13 +837,10 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      applyExtraction('all');
-                      setShowCopyGuideModal(true);
-                    }}
+                    onClick={() => applyExtraction('all', true)}
                     className="w-full py-1.5 text-xs font-semibold text-white! bg-[#0f294a] hover:bg-slate-800 rounded-md inline-flex items-center justify-center gap-1"
                   >
-                    <ClipboardList className="w-3.5 h-3.5" /> 回填并打开单一窗口照抄底稿
+                    <ClipboardList className="w-3.5 h-3.5" /> 回填保存并打开照抄底稿
                   </button>
                 </div>
               )}
@@ -1933,9 +1907,13 @@ export const Workspace: React.FC<WorkspaceProps> = ({
           templateElements={matchedSpecTemplate}
           onClose={() => setSpecModalIndex(null)}
           onConfirm={(specModel, specFields) => {
-            updateItem(specModalIndex, { specModel, specFields });
+            const nextItems = [...dec.items];
+            nextItems[specModalIndex] = { ...nextItems[specModalIndex], specModel, specFields };
+            const nextDec: Declaration = { ...dec, items: nextItems };
+            setDec(nextDec);
             setSpecModalIndex(null);
-            onNotify('已按规范申报顺序自动拼装并回填', 'success');
+            onNotify('已按规范申报顺序自动拼装回填并保存', 'success');
+            void persistDeclarationSilently(nextDec);
           }}
         />
       )}
@@ -2077,9 +2055,16 @@ export const Workspace: React.FC<WorkspaceProps> = ({
           declaration={dec}
           auditReport={ruleAudit}
           taxResult={taxResult}
-          missingFromAi={lastExtract?.extraction.missingToConfirm}
+          missingFromAi={lastExtract?.extraction.missingToConfirm || initialMissingToConfirm}
           onClose={() => setShowCopyGuideModal(false)}
           onLocateField={(fp) => locateField(fp)}
+          onQuickPatchHeader={(patch, noticeMsg) => {
+            const nextDec: Declaration = { ...dec, ...patch };
+            setDec(nextDec);
+            onNotify(noticeMsg, 'success');
+            void persistDeclarationSilently(nextDec);
+          }}
+          onOpenSpecModal={(idx) => setSpecModalIndex(idx)}
           onOpenDraftPreview={() => setShowDraftModal(true)}
           onExportExcel={() => void handleExportExcel()}
           onNotify={onNotify}

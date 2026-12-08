@@ -137,7 +137,7 @@ export const SpecElementModal: React.FC<SpecElementModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/50 p-4">
       <div className="w-full max-w-2xl rounded-xl bg-white shadow-2xl border border-slate-200 flex flex-col max-h-[90vh]">
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
           <div>

@@ -18,20 +18,34 @@ import {
   Users,
   User as UserIcon,
   Loader2,
+  Upload,
+  Sparkles,
+  ClipboardList,
 } from 'lucide-react';
 import {
+  AppSettings,
   DeclarationDirection,
   DeclarationStatus,
   DeclarationTemplate,
+  HsLibraryEntry,
 } from '@shared/types/index.js';
 import { api, DeclarationWithSummary } from '../api';
 import { SaveTemplateModal } from '../components/SaveTemplateModal';
+import {
+  enrichItemsFromTariff2026,
+  mergeExtractionIntoDeclaration,
+} from '../utils/declarationMerger';
 
 interface DashboardProps {
   hsCount: number;
   isAdmin?: boolean;
   currentUserId?: string;
-  onOpenWorkspace: (id: string) => void;
+  settings?: AppSettings | null;
+  hsLibrary?: HsLibraryEntry[];
+  onOpenWorkspace: (
+    id: string,
+    opts?: { autoOpenCopyGuide?: boolean; missingToConfirm?: string[] }
+  ) => void;
   onCreateNew: (direction: DeclarationDirection) => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
@@ -48,6 +62,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
   hsCount,
   isAdmin = false,
   currentUserId = '',
+  settings = null,
+  hsLibrary = [],
   onOpenWorkspace,
   onCreateNew,
   onNotify,
@@ -57,6 +73,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [direction, setDirection] = useState<string>('all');
   const [status, setStatus] = useState<string>('all');
   const [q, setQ] = useState('');
+
+  // 极速三单合一拖放建单状态
+  const [quickDirection, setQuickDirection] = useState<DeclarationDirection>('import');
+  const [quickDragOver, setQuickDragOver] = useState(false);
+  const [quickRunning, setQuickRunning] = useState(false);
+  const [quickStageText, setQuickStageText] = useState('');
+  const quickFileInputRef = React.useRef<HTMLInputElement | null>(null);
 
   // 常用客户模板库状态
   const [templates, setTemplates] = useState<DeclarationTemplate[]>([]);
@@ -155,6 +178,64 @@ export const Dashboard: React.FC<DashboardProps> = ({
     }
   };
 
+  const handleQuickBundleUpload = async (fileList: File[]) => {
+    if (fileList.length === 0 || quickRunning) return;
+    if (fileList.length > 6) {
+      onNotify('单次打包识单最多支持 6 份单据，请精选主要发票、箱单与提单', 'info');
+      return;
+    }
+    setQuickRunning(true);
+    const hasImageOrPdf = fileList.some((f) => /\.(png|jpe?g|webp|bmp|pdf)$/i.test(f.name));
+    setQuickStageText(
+      `第 1 步 / 共 3 步：正在上传 ${fileList.length} 份单据并新建${quickDirection === 'import' ? '进口' : '出口'}报关单...`
+    );
+    const t1 = window.setTimeout(() => {
+      setQuickStageText(
+        hasImageOrPdf
+          ? `第 2 步 / 共 3 步：免费本地 OCR 正在逐页识别图片/扫描 PDF 表格文字（共 ${fileList.length} 份），请稍候...`
+          : `第 2 步 / 共 3 步：正在解析 ${fileList.length} 份单据表格文本...`
+      );
+    }, 2200);
+    const t2 = window.setTimeout(() => {
+      setQuickStageText(
+        '第 3 步 / 共 3 步：DeepSeek 正在执行三单合一合并填表、三单核对并自动保存，约需 5~10 秒，请勿刷新页面...'
+      );
+    }, 7000);
+
+    try {
+      const created = await api.createDeclaration({ direction: quickDirection });
+      const extractRes =
+        fileList.length === 1
+          ? await api.extractDocument(fileList[0], quickDirection, 'invoice')
+          : await api.extractDocumentBundle(fileList, quickDirection);
+
+      const merged = mergeExtractionIntoDeclaration(created, extractRes, {
+        mode: 'all',
+        settings,
+        hsLibrary,
+      });
+      const enriched = await enrichItemsFromTariff2026(merged, hsLibrary);
+      await api.updateDeclaration(enriched.id, enriched);
+
+      onNotify(
+        `已完成 ${fileList.length} 份单据识单并自动保存为 ${enriched.internalNo}，已为你直接打开单一窗口照抄底稿`,
+        'success'
+      );
+      onOpenWorkspace(enriched.id, {
+        autoOpenCopyGuide: true,
+        missingToConfirm: extractRes.extraction.missingToConfirm,
+      });
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '极速识单失败，请重试', 'error');
+      void loadList();
+    } finally {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      setQuickRunning(false);
+      setQuickStageText('');
+    }
+  };
+
   const totalCount = list.length;
   const errorDocsCount = list.filter((d) => (d.auditSummary?.errorCount || 0) > 0).length;
   const passedCount = list.filter((d) => d.auditSummary?.passed).length;
@@ -199,6 +280,102 @@ export const Dashboard: React.FC<DashboardProps> = ({
             <Plus className="w-4 h-4" /> 新建出口报关单
           </button>
         </div>
+      </div>
+
+      {/* 极速通道：拖入一套单据直接生成报关单并打开单一窗口照抄底稿 */}
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          setQuickDragOver(true);
+        }}
+        onDragLeave={() => setQuickDragOver(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setQuickDragOver(false);
+          const dropped = Array.from(e.dataTransfer.files || []);
+          if (dropped.length > 0) void handleQuickBundleUpload(dropped);
+        }}
+        className={`rounded-2xl border-2 border-dashed p-5 transition-all ${
+          quickDragOver
+            ? 'border-blue-500 bg-blue-50/80'
+            : 'border-blue-300/80 bg-gradient-to-r from-blue-50/70 via-white to-indigo-50/60'
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1.5 min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#0f294a] text-white!">
+                <Sparkles className="w-3.5 h-3.5" /> 一步直出照抄底稿
+              </span>
+              <span className="text-sm font-bold text-slate-900">
+                把一整套发票 + 箱单 + 提单拖进来，自动建单保存并打开单一窗口照抄底稿
+              </span>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              {settings?.localOcrAvailable || settings?.visionConfigured
+                ? '支持拍照图片、扫描 PDF、文字 PDF、Excel 多选一起上传（最多 6 份），自动识别各单据类型、互补合并防覆盖，只耗 1 次 AI 额度。'
+                : '支持多选文字 PDF / Excel 一次合并建单，自动联动汇率、HS 税率并落库保存。'}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <div className="inline-flex rounded-lg border border-slate-200 p-0.5 bg-white text-xs">
+              <button
+                type="button"
+                disabled={quickRunning}
+                onClick={() => setQuickDirection('import')}
+                className={`px-3 py-1.5 rounded-md font-semibold transition-colors ${
+                  quickDirection === 'import' ? 'bg-blue-600 text-white!' : 'text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                进口单
+              </button>
+              <button
+                type="button"
+                disabled={quickRunning}
+                onClick={() => setQuickDirection('export')}
+                className={`px-3 py-1.5 rounded-md font-semibold transition-colors ${
+                  quickDirection === 'export' ? 'bg-teal-600 text-white!' : 'text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                出口单
+              </button>
+            </div>
+            <button
+              type="button"
+              disabled={quickRunning}
+              onClick={() => quickFileInputRef.current?.click()}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white! bg-[#0f294a] hover:bg-slate-800 disabled:opacity-60 rounded-xl shadow-sm"
+            >
+              {quickRunning ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Upload className="w-4 h-4" />
+              )}
+              {quickRunning ? '正在识单并生成底稿...' : '选择/拖入一套单据直出底稿'}
+              {!quickRunning && <ClipboardList className="w-4 h-4 text-blue-200" />}
+            </button>
+            <input
+              ref={quickFileInputRef}
+              type="file"
+              multiple
+              accept=".pdf,.png,.jpg,.jpeg,.webp,.bmp,.xlsx,.csv,.txt"
+              className="hidden"
+              onChange={(e) => {
+                const picked = Array.from(e.target.files || []);
+                if (picked.length > 0) void handleQuickBundleUpload(picked);
+                e.target.value = '';
+              }}
+            />
+          </div>
+        </div>
+
+        {quickRunning && quickStageText && (
+          <div className="mt-3.5 rounded-xl bg-white border border-blue-200 px-4 py-2.5 flex items-center gap-2.5 text-xs font-medium text-blue-900 shadow-xs">
+            <Loader2 className="w-4 h-4 animate-spin text-blue-600 shrink-0" />
+            <span>{quickStageText}</span>
+          </div>
+        )}
       </div>
 
       {/* 四项指标卡片 */}
