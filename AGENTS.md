@@ -56,3 +56,6 @@
 7. **阿里云同机部署与 PowerShell 5.1 SSH 防踩坑**：
    - PowerShell 5.1 传多行远端 bash 脚本必须先剥离 `\r` 并转为 UTF-8 无 BOM 的 Base64，再通过 `base64 -d | bash` 执行（避免 UTF-8 BOM 导致 Linux 报 `set: command not found`）；`Start-Process` 在 PS 5.1 不支持 `-Environment`，临时环境变量改用 `$env:KEY='val'`；含中文的 `.ps1` 脚本须保存为 UTF-8 with BOM + CRLF；
    - 阿里云大陆轻量应用服务器对未完成阿里云 ICP 备案的域名按 `Host` 头全端口拦截（`Server: Beaver` 返回 403）；内部使用走服务器地址 `:8788`（Nginx 反代 `127.0.0.1:8787`，`ufw` 与阿里云轻量防火墙均已放行 `8788/tcp`），日常发版执行 `powershell -ExecutionPolicy Bypass -File .\deploy\deploy.ps1 -SkipHttps`（自动保留线上 `data/` 与 `.env`）。
+8. **Windows 多 GitHub 账号与本机无残留习惯**：
+   - 若本机 Windows 凭证管理器存有多个 GitHub 账号，本仓库 `origin` 必须显式带用户名（`https://LiJ152@github.com/LiJ152/baoguan.git`），且后台执行 `git push` 时带上 `GCM_INTERACTIVE=never` 与 `GIT_TERMINAL_PROMPT=0`，避免无界面弹窗挂死；
+   - 用户偏好本机尽量不留多余文件（不留 `node_modules/`、`dist/`、`.env.deploy`、`data/`），构建测试优先在云端临时沙箱完成，本机保持与 Git 100% 干净同步。
