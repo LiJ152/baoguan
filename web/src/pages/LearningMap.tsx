@@ -25,6 +25,7 @@ interface LearningMapProps {
   onStartRandomDrill: (focusCategory?: string) => void;
   onStartHsQuiz: () => void;
   onStartCrisisDrill: () => void;
+  onOpenWorkflow?: () => void;
   onOpenKnowledge: (tab?: KnowledgeSubTab) => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
@@ -36,6 +37,7 @@ export const LearningMap: React.FC<LearningMapProps> = ({
   onStartRandomDrill,
   onStartHsQuiz,
   onStartCrisisDrill,
+  onOpenWorkflow,
   onOpenKnowledge,
   onNotify,
 }) => {
@@ -119,7 +121,7 @@ export const LearningMap: React.FC<LearningMapProps> = ({
                   直接点下方第 1 关，先练 5 分钟看英文商业发票录表头；卡壳时随时点右下角「问老师傅」手把手答疑。
                 </p>
               </div>
-              <div>
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => onStartLesson(nextLesson.id)}
@@ -127,6 +129,15 @@ export const LearningMap: React.FC<LearningMapProps> = ({
                 >
                   马上开始第 {nextLesson.order} 关 <ArrowRight className="w-3.5 h-3.5" />
                 </button>
+                {onOpenWorkflow && (
+                  <button
+                    type="button"
+                    onClick={onOpenWorkflow}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-amber-950 font-semibold"
+                  >
+                    先看报关全流程 →
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -251,10 +262,10 @@ export const LearningMap: React.FC<LearningMapProps> = ({
           <h2 className="text-base font-bold text-slate-950">主线实操清单（共 {overview.totalLessons} 关，由浅入深）</h2>
           <button
             type="button"
-            onClick={() => onOpenKnowledge('flow')}
+            onClick={() => (onOpenWorkflow ? onOpenWorkflow() : onOpenKnowledge('flow'))}
             className="text-xs font-semibold text-blue-700 hover:underline inline-flex items-center gap-1"
           >
-            <BookOpen className="w-3.5 h-3.5" /> 零基础先花 2 分钟看通关 7 步流程 →
+            <BookOpen className="w-3.5 h-3.5" /> 零基础先看海/空运报关全流程沙盘 →
           </button>
         </div>
 

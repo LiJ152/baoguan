@@ -19,6 +19,7 @@ import {
   PanelLeftOpen,
   Menu,
   X,
+  Compass,
 } from 'lucide-react';
 import {
   AppSettings,
@@ -61,6 +62,9 @@ const HsQuizLab = lazy(() =>
 );
 const CrisisDrillLab = lazy(() =>
   import('./components/CrisisDrillLab').then((m) => ({ default: m.CrisisDrillLab }))
+);
+const CustomsWorkflowLab = lazy(() =>
+  import('./pages/CustomsWorkflowLab').then((m) => ({ default: m.CustomsWorkflowLab }))
 );
 
 const PageChunkFallback: React.FC = () => (
@@ -108,6 +112,7 @@ class PageErrorBoundary extends React.Component<
 
 type NavTab =
   | 'map'
+  | 'workflow'
   | 'training'
   | 'custom_lesson'
   | 'random_drill'
@@ -430,6 +435,14 @@ export const App: React.FC = () => {
       title: '新手实训',
       items: [
         {
+          key: 'workflow',
+          label: '报关全流程',
+          shortTip: '海运/空运 · 进/出口 4 套实战流程清单与排序小测',
+          icon: Compass,
+          active: tab === 'workflow',
+          onClick: () => navigateAndCloseMobile(() => setTab('workflow')),
+        },
+        {
           key: 'map',
           label: '8 关阶梯实训',
           shortTip: '8 关阶梯实训与随机题库',
@@ -746,9 +759,36 @@ export const App: React.FC = () => {
             onStartRandomDrill={handleStartRandomDrill}
             onStartHsQuiz={handleStartHsQuiz}
             onStartCrisisDrill={handleStartCrisisDrill}
+            onOpenWorkflow={() => setTab('workflow')}
             onOpenKnowledge={(sub) => {
               setKnowledgeSubTab(sub || 'flow');
               setTab('knowledge');
+            }}
+            onNotify={notify}
+          />
+        )}
+
+        {tab === 'workflow' && (
+          <CustomsWorkflowLab
+            key={currentUser.id}
+            userId={currentUser.id}
+            onNavigateTool={(toolType, lessonId) => {
+              if (toolType === 'real_doc') {
+                setToolSubTab('free_dashboard');
+                setTab('tools');
+                refreshHs();
+              } else if (toolType === 'hs_library') {
+                setToolSubTab('hs');
+                setTab('tools');
+                refreshHs();
+              } else if (toolType === 'tax_calc') {
+                setToolSubTab('tax');
+                setTab('tools');
+              } else if (toolType === 'crisis_drill') {
+                setTab('crisis_drill');
+              } else if (toolType === 'lesson') {
+                handleStartLesson(lessonId || 'lesson-1');
+              }
             }}
             onNotify={notify}
           />
