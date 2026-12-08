@@ -233,21 +233,25 @@ export const MentorDrawer: React.FC<MentorDrawerProps> = ({
         </button>
       )}
 
-      {/* 可自由拉伸高宽的 AI 报关老师傅答疑抽屉 */}
+      {/* 可自由拉伸高宽的 AI 报关老师傅答疑抽屉（手机端自动全宽贴底防溢屏） */}
       {open && (
         <div
           data-mentor-drawer="open"
-          style={{ width: `${size.width}px`, height: `${size.height}px` }}
-          className={`fixed bottom-4 right-4 z-50 max-w-[calc(100vw-2rem)] max-h-[calc(100vh-2rem)] bg-white rounded-2xl shadow-2xl border border-slate-300 flex flex-col overflow-hidden ${
+          style={
+            typeof window !== 'undefined' && window.innerWidth < 640
+              ? { width: 'calc(100vw - 16px)', height: '78vh' }
+              : { width: `${size.width}px`, height: `${size.height}px` }
+          }
+          className={`fixed bottom-2 right-2 sm:bottom-4 sm:right-4 z-50 max-w-[calc(100vw-1rem)] sm:max-w-[calc(100vw-2rem)] max-h-[calc(100vh-1rem)] sm:max-h-[calc(100vh-2rem)] bg-white rounded-2xl shadow-2xl border border-slate-300 flex flex-col overflow-hidden ${
             isResizing ? 'select-none ring-2 ring-blue-400/70' : ''
           }`}
         >
-          {/* 左上角双向拉伸热区 */}
+          {/* 左上角双向拉伸热区（仅桌面/平板） */}
           <div
             data-resize-handle="top-left"
             onPointerDown={(e) => startResize('top-left', e)}
             title="拖拽左上角自由调节宽度和高度"
-            className="absolute top-0 left-0 w-4 h-4 cursor-nwse-resize z-20 group flex items-center justify-center"
+            className="hidden sm:flex absolute top-0 left-0 w-4 h-4 cursor-nwse-resize z-20 group items-center justify-center"
           >
             <span className="w-2 h-2 border-t-2 border-l-2 border-white/60 group-hover:border-amber-300 rounded-tl-[2px] transition-colors" />
           </div>
@@ -257,7 +261,7 @@ export const MentorDrawer: React.FC<MentorDrawerProps> = ({
             data-resize-handle="top"
             onPointerDown={(e) => startResize('top', e)}
             title="向上下拖拽调节高度"
-            className="absolute top-0 left-4 right-4 h-2 cursor-ns-resize z-10"
+            className="hidden sm:block absolute top-0 left-4 right-4 h-2 cursor-ns-resize z-10"
           />
 
           {/* 左侧拉宽热区 */}
@@ -265,7 +269,7 @@ export const MentorDrawer: React.FC<MentorDrawerProps> = ({
             data-resize-handle="left"
             onPointerDown={(e) => startResize('left', e)}
             title="向左右拖拽调节宽度"
-            className="absolute left-0 top-4 bottom-4 w-2 cursor-ew-resize z-10 hover:bg-blue-400/20 transition-colors"
+            className="hidden sm:block absolute left-0 top-4 bottom-4 w-2 cursor-ew-resize z-10 hover:bg-blue-400/20 transition-colors"
           />
 
           <div className="bg-gradient-to-r from-[#0f294a] to-blue-800 text-white px-4 py-3.5 flex items-center justify-between shrink-0">
@@ -291,7 +295,7 @@ export const MentorDrawer: React.FC<MentorDrawerProps> = ({
                 onClick={toggleExpand}
                 aria-label={isExpanded ? '还原对话窗口大小' : '放大对话窗口'}
                 title={isExpanded ? '还原默认大小' : '一键放大方便看长解答'}
-                className="p-1.5 rounded-lg hover:bg-white/15 text-white transition-colors"
+                className="hidden sm:inline-flex p-1.5 rounded-lg hover:bg-white/15 text-white transition-colors"
               >
                 {isExpanded ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
               </button>

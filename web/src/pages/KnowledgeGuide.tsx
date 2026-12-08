@@ -320,7 +320,7 @@ export const KnowledgeGuide: React.FC<KnowledgeGuideProps> = ({
       {subTab === 'glossary' && (
         <div className="space-y-4">
           <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="relative flex-1 min-w-[240px]">
+            <div className="relative flex-1 min-w-0 sm:min-w-[240px]">
               <Search className="w-4 h-4 text-slate-600 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 value={glossaryQuery}
@@ -496,7 +496,7 @@ export const KnowledgeGuide: React.FC<KnowledgeGuideProps> = ({
         <div className="space-y-4">
           {mistakes.length > 0 && (
             <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-4">
-              <div className="space-y-1.5 min-w-[240px] flex-1">
+              <div className="space-y-1.5 min-w-0 sm:min-w-[240px] flex-1">
                 <div className="flex items-center justify-between text-xs font-bold text-slate-800">
                   <span>
                     错题消灭率 <span className="font-mono text-emerald-700">{masteryPct}%</span>（已攻克 {masteredCount} / {mistakes.length}）
@@ -591,7 +591,7 @@ export const KnowledgeGuide: React.FC<KnowledgeGuideProps> = ({
                       m.mastered ? 'bg-slate-50/60 opacity-75' : 'bg-white'
                     }`}
                   >
-                    <div className="space-y-1.5 flex-1 min-w-[280px]">
+                    <div className="space-y-1.5 flex-1 min-w-0 sm:min-w-[280px]">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="px-2 py-0.5 text-xs font-semibold rounded bg-red-100 text-red-700">
                           {m.category}

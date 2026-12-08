@@ -386,7 +386,7 @@ export const HsAssistant: React.FC<HsAssistantProps> = ({
             <option value="import">进口归类</option>
             <option value="export">出口归类</option>
           </select>
-          <div className="relative flex-1 min-w-[260px]">
+          <div className="relative flex-1 min-w-0 sm:min-w-[260px]">
             <Search className="w-4 h-4 text-slate-600 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"

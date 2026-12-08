@@ -115,6 +115,7 @@ export const TrainingLab: React.FC<TrainingLabProps> = ({
 
   // 分步交互状态
   const [step, setStep] = useState<LabStep>('header');
+  const [mobilePane, setMobilePane] = useState<'docs' | 'form'>('form');
   const [showTooltips, setShowTooltips] = useState(true);
   const [revealedHints, setRevealedHints] = useState(0);
   const [briefExpanded, setBriefExpanded] = useState(true);
@@ -295,6 +296,7 @@ export const TrainingLab: React.FC<TrainingLabProps> = ({
         : await api.submitLesson(lesson.id, dec, elapsedSeconds);
       setReport(res.report);
       setStep('result');
+      setMobilePane('form');
       if (res.report.passed && !lesson.isRandomDrill) {
         try {
           window.sessionStorage.removeItem(`${DRAFT_STORAGE_PREFIX}${lesson.id}`);
@@ -491,7 +493,7 @@ export const TrainingLab: React.FC<TrainingLabProps> = ({
   return (
     <div className="flex flex-col h-[calc(100vh-52px)] md:h-screen bg-slate-50">
       {/* 极简任务顶栏 */}
-      <div className="bg-white border-b border-slate-200 px-5 py-2.5 flex flex-wrap items-center justify-between gap-3 shrink-0">
+      <div className="bg-white border-b border-slate-200 px-3 sm:px-5 py-2 sm:py-2.5 flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0">
         <div className="flex items-center gap-3">
           <button
             onClick={onBackToMap}
@@ -542,10 +544,43 @@ export const TrainingLab: React.FC<TrainingLabProps> = ({
         </div>
       </div>
 
-      {/* 黄金两栏主体：左 42% 微点阵单据桌面，右 58% 分层作答区 */}
+      {/* 手机/窄屏专属双页签切换条（桌面 lg 以上保持原双屏并排） */}
+      <div
+        data-mobile-training-tabs="true"
+        className="lg:hidden bg-white border-b border-slate-200 px-3 py-1.5 grid grid-cols-2 gap-2 shrink-0"
+      >
+        <button
+          type="button"
+          onClick={() => setMobilePane('docs')}
+          className={`py-1.5 px-3 rounded-lg text-xs font-semibold transition-colors ${
+            mobilePane === 'docs'
+              ? 'bg-[#0f294a] text-white! shadow-xs'
+              : 'bg-slate-100 text-slate-700'
+          }`}
+        >
+          ① 看原始单据（发票/提单）
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobilePane('form')}
+          className={`py-1.5 px-3 rounded-lg text-xs font-semibold transition-colors ${
+            mobilePane === 'form'
+              ? 'bg-[#0f294a] text-white! shadow-xs'
+              : 'bg-slate-100 text-slate-700'
+          }`}
+        >
+          ② 填报关单 & 成绩单
+        </button>
+      </div>
+
+      {/* 黄金两栏主体：左 42% 微点阵单据桌面，右 58% 分层作答区（手机端单栏页签切换） */}
       <div className="flex-1 flex overflow-hidden">
         {/* 左栏：单据工作台（微点阵灰蓝桌面，单据纸张立体浮起） */}
-        <aside className="w-[42%] min-w-[360px] max-w-[540px] shrink-0 doc-desk-bg border-r border-slate-300/80 overflow-y-auto p-5 space-y-4">
+        <aside
+          className={`${
+            mobilePane === 'docs' ? 'block' : 'hidden'
+          } lg:block w-full lg:w-[42%] lg:min-w-[360px] lg:max-w-[540px] shrink-0 doc-desk-bg lg:border-r border-slate-300/80 overflow-y-auto p-4 sm:p-5 pb-20 lg:pb-5 space-y-4`}
+        >
           {/* 可折叠任务卡（带深海蓝左色条） */}
           <div className="bg-white rounded-xl border border-slate-200 border-l-4 border-l-blue-600 p-3.5 space-y-2 shadow-sm">
             <button
@@ -605,9 +640,13 @@ export const TrainingLab: React.FC<TrainingLabProps> = ({
         </aside>
 
         {/* 右栏：浅灰蓝底面 + 独立白卡分步作答区 */}
-        <section className="relative flex-1 flex flex-col overflow-hidden bg-[#f1f5f9]">
+        <section
+          className={`${
+            mobilePane === 'form' ? 'flex' : 'hidden'
+          } lg:flex relative flex-1 min-w-0 flex-col overflow-hidden bg-[#f1f5f9]`}
+        >
           {/* 3 步高对比切换条（带实时进度雷达徽章 + 下一待处理项快捷跳转） */}
-          <div className="px-6 py-3 bg-white border-b border-slate-200 flex items-center justify-between gap-3 shrink-0 shadow-2xs overflow-x-auto">
+          <div className="px-3 sm:px-6 py-2.5 sm:py-3 bg-white border-b border-slate-200 flex items-center justify-between gap-2 sm:gap-3 shrink-0 shadow-2xs overflow-x-auto">
             <div className="inline-flex items-center gap-1.5 p-1 rounded-xl bg-slate-100 border border-slate-200/80 shrink-0">
               {[
                 {

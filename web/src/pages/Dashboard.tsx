@@ -501,8 +501,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <div className="inline-flex rounded-lg border border-slate-200 p-0.5 bg-white text-xs">
+          <div className="w-full sm:w-auto flex flex-wrap items-center gap-2.5">
+            <div className="inline-flex rounded-lg border border-slate-200 p-0.5 bg-white text-xs shrink-0">
               <button
                 type="button"
                 disabled={quickRunning}
@@ -528,7 +528,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               type="button"
               disabled={quickRunning}
               onClick={() => quickFileInputRef.current?.click()}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white! bg-[#0f294a] hover:bg-slate-800 disabled:opacity-60 rounded-xl shadow-sm"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white! bg-[#0f294a] hover:bg-slate-800 disabled:opacity-60 rounded-xl shadow-sm"
             >
               {quickRunning ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -603,7 +603,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
       {/* 筛选栏 */}
       <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-center gap-3">
-        <div className="relative flex-1 min-w-[240px]">
+        <div className="relative flex-1 min-w-0 sm:min-w-[240px]">
           <Search className="w-4 h-4 text-slate-600 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
@@ -698,7 +698,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   onClick={() => onOpenWorkspace(dec.id)}
                   className="p-4 hover:bg-blue-50/40 cursor-pointer transition-colors flex flex-wrap items-center justify-between gap-4"
                 >
-                  <div className="space-y-1.5 min-w-[300px] flex-1">
+                  <div className="space-y-1.5 min-w-0 sm:min-w-[300px] flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span
                         className={`px-2 py-0.5 text-xs font-semibold rounded ${
@@ -861,7 +861,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   </button>
                 ))}
               </div>
-              <div className="relative flex-1 min-w-[200px]">
+              <div className="relative flex-1 min-w-0 sm:min-w-[200px]">
                 <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   value={tplQuery}
@@ -888,7 +888,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                       key={tpl.id}
                       className="p-4 rounded-xl border border-slate-200 hover:border-blue-300 bg-white flex flex-wrap items-center justify-between gap-4 transition-colors"
                     >
-                      <div className="space-y-1 min-w-[240px] flex-1">
+                      <div className="space-y-1 min-w-0 sm:min-w-[240px] flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span
                             className={`px-2 py-0.5 rounded text-xs font-semibold ${

@@ -70,6 +70,42 @@ const PageChunkFallback: React.FC = () => (
   </div>
 );
 
+class PageErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="p-10 max-w-md mx-auto my-12 bg-white rounded-2xl border border-slate-200 text-center space-y-3 shadow-sm">
+          <AlertCircle className="w-8 h-8 text-amber-600 mx-auto" />
+          <div className="text-base font-bold text-slate-900">页面模块加载遇到网络波动</div>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            可能是平台刚刚升级或网络瞬时中断，点击下方按钮即可恢复正常，已保存的报关单数据不会丢失。
+          </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="px-4 py-2 rounded-xl bg-[#0f294a] hover:bg-blue-900 text-white! text-xs font-semibold"
+          >
+            立即刷新恢复
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 type NavTab =
   | 'map'
   | 'training'
@@ -699,6 +735,7 @@ export const App: React.FC = () => {
 
       {/* 页面主内容区（min-w-0 严格防止宽表/三栏横向溢出） */}
       <main className="flex-1 min-w-0">
+        <PageErrorBoundary>
         <Suspense fallback={<PageChunkFallback />}>
         {tab === 'map' && (
           <LearningMap
@@ -862,6 +899,7 @@ export const App: React.FC = () => {
           />
         )}
         </Suspense>
+        </PageErrorBoundary>
       </main>
 
       {/* 随身报关老师傅抽屉：仅在学习与报关业务页展示，管理/个人/设置页自动收起防遮挡 */}

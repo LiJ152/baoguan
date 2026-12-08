@@ -381,10 +381,10 @@ export const CopyGuideModal: React.FC<CopyGuideModalProps> = ({
     s === 'ready' ? '已填好 · 直接抄' : s === 'missing' ? '缺填/报错 · 须补' : '默认/待确认';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
-      <div className="w-full max-w-5xl bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col max-h-[92vh]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-2 sm:p-4">
+      <div className="w-full max-w-5xl bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col max-h-[94vh] sm:max-h-[92vh]">
         {/* 顶栏 */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 bg-slate-50 rounded-t-2xl">
+        <div className="flex items-center justify-between px-3.5 sm:px-5 py-3 sm:py-4 border-b border-slate-200 bg-slate-50 rounded-t-2xl gap-2">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-xl bg-[#0f294a] text-white! flex items-center justify-center shrink-0">
               <ClipboardList className="w-5 h-5" />
@@ -433,7 +433,7 @@ export const CopyGuideModal: React.FC<CopyGuideModalProps> = ({
         </div>
 
         {/* 主体内容 */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-6">
+        <div className="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-5 sm:space-y-6">
           {/* 审单红灯顶部直击提示 */}
           {(auditReport.errorCount > 0 || missingFromAi.length > 0) && (
             <div className="rounded-xl border border-red-200 bg-red-50/70 p-3.5 space-y-2 text-xs">

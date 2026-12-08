@@ -101,6 +101,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [showLeftPanel, setShowLeftPanel] = useState(true);
+  const [mobilePane, setMobilePane] = useState<'docs' | 'form' | 'audit'>('form');
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -893,6 +894,9 @@ export const Workspace: React.FC<WorkspaceProps> = ({
       hsLibrary,
     });
     setDec(merged);
+    if (mode === 'all') {
+      setMobilePane('form');
+    }
     if (openCopyGuide) {
       setShowCopyGuideModal(true);
     }
@@ -915,12 +919,15 @@ export const Workspace: React.FC<WorkspaceProps> = ({
 
   const locateField = (fieldPath?: string) => {
     if (!fieldPath) return;
+    setMobilePane('form');
     setHighlightField(fieldPath);
-    const el = document.querySelector(`[data-field="${fieldPath}"]`) as HTMLElement | null;
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      el.focus?.();
-    }
+    window.setTimeout(() => {
+      const el = document.querySelector(`[data-field="${fieldPath}"]`) as HTMLElement | null;
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.focus?.();
+      }
+    }, 50);
     window.setTimeout(() => {
       setHighlightField((curr) => (curr === fieldPath ? null : curr));
     }, 2800);
@@ -984,18 +991,18 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   return (
     <div className="flex flex-col h-[calc(100vh-52px)] md:h-screen">
       {/* 顶部工作台操作条 */}
-      <div className="bg-white border-b border-slate-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-2.5">
+      <div className="bg-white border-b border-slate-200 px-3 sm:px-4 py-2 sm:py-2.5 flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2.5 min-w-0">
           <button
             onClick={handleBackSafely}
             className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900 px-2 py-1.5 rounded-lg hover:bg-slate-100"
           >
             <ArrowLeft className="w-4 h-4" /> 返回台账
           </button>
-          <span className="h-4 w-px bg-slate-200" />
+          <span className="h-4 w-px bg-slate-200 hidden lg:inline-block" />
           <button
             onClick={() => setShowLeftPanel((v) => !v)}
-            className="inline-flex items-center gap-1 text-xs text-slate-600 hover:bg-slate-100 px-2 py-1.5 rounded-lg"
+            className="hidden lg:inline-flex items-center gap-1 text-xs text-slate-600 hover:bg-slate-100 px-2 py-1.5 rounded-lg"
             title="折叠/展开原始单据与三单核对栏"
           >
             {showLeftPanel ? <PanelLeftClose className="w-4 h-4" /> : <PanelLeftOpen className="w-4 h-4" />}
@@ -1025,7 +1032,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
           <input
             value={dec.internalNo}
             onChange={(e) => updateHeader('internalNo', e.target.value)}
-            className="font-mono font-bold text-sm text-slate-900 border border-transparent hover:border-slate-300 focus:border-blue-500 rounded px-2 py-1 w-36 focus:outline-none"
+            className="font-mono font-bold text-sm text-slate-900 border border-transparent hover:border-slate-300 focus:border-blue-500 rounded px-2 py-1 w-28 sm:w-36 focus:outline-none"
           />
 
           <select
@@ -1041,7 +1048,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
           </select>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={() => void handleAiDeepAudit()}
@@ -1145,6 +1152,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
             active: currentStep === 1,
             onClick: () => {
               setShowLeftPanel(true);
+              setMobilePane('docs');
               if (!step1Done) {
                 fileInputRef.current?.click();
               } else {
@@ -1161,10 +1169,13 @@ export const Workspace: React.FC<WorkspaceProps> = ({
             done: step2Done,
             active: currentStep === 2,
             onClick: () => {
+              setMobilePane('audit');
               if (errorCountTotal > 0) {
                 setAuditFilter('error');
-                const firstErr = activeIssues.find((i) => i.severity === 'error');
-                if (firstErr?.fieldPath) locateField(firstErr.fieldPath);
+                if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
+                  const firstErr = activeIssues.find((i) => i.severity === 'error');
+                  if (firstErr?.fieldPath) locateField(firstErr.fieldPath);
+                }
                 onNotify(`已为你筛选出 ${errorCountTotal} 项红灯，可直接点卡片内一键修复或「教我怎么改」`, 'info');
               } else {
                 setAuditFilter('all');
@@ -1255,7 +1266,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
       {recoverableDraft && (
         <div className="bg-amber-50 border-b border-amber-200 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950 shrink-0">
           <span>检测到本报关单上次有未保存的本地暂存草稿，是否一键恢复？</span>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={() => {
@@ -1285,11 +1296,65 @@ export const Workspace: React.FC<WorkspaceProps> = ({
         </div>
       )}
 
-      {/* 三栏主体区域 */}
+      {/* 手机/窄屏专属 3 页签切换条（桌面 lg 以上仍保持完整三栏并排） */}
+      <div
+        data-mobile-workspace-tabs="true"
+        className="lg:hidden bg-white border-b border-slate-200 px-3 py-1.5 grid grid-cols-3 gap-1.5 shrink-0"
+      >
+        <button
+          type="button"
+          onClick={() => setMobilePane('docs')}
+          className={`py-1.5 px-2 rounded-lg text-xs font-semibold transition-colors ${
+            mobilePane === 'docs'
+              ? 'bg-[#0f294a] text-white! shadow-xs'
+              : 'bg-slate-100 text-slate-700'
+          }`}
+        >
+          ① 拍照传单
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobilePane('form')}
+          className={`py-1.5 px-2 rounded-lg text-xs font-semibold transition-colors ${
+            mobilePane === 'form'
+              ? 'bg-[#0f294a] text-white! shadow-xs'
+              : 'bg-slate-100 text-slate-700'
+          }`}
+        >
+          ② 报关表单
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobilePane('audit')}
+          className={`py-1.5 px-2 rounded-lg text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1 ${
+            mobilePane === 'audit'
+              ? 'bg-[#0f294a] text-white! shadow-xs'
+              : 'bg-slate-100 text-slate-700'
+          }`}
+        >
+          <span>③ 审单</span>
+          {errorCountTotal > 0 ? (
+            <span className="px-1.5 py-0.2 rounded-full bg-red-500 text-white text-xs font-mono leading-tight">
+              {errorCountTotal}
+            </span>
+          ) : warningCountTotal > 0 ? (
+            <span className="px-1.5 py-0.2 rounded-full bg-amber-400 text-slate-950 text-xs font-mono leading-tight">
+              {warningCountTotal}
+            </span>
+          ) : (
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+          )}
+        </button>
+      </div>
+
+      {/* 三栏主体区域（桌面三栏并排，手机单栏切换无挤压） */}
       <div className="flex-1 flex overflow-hidden">
         {/* 左栏：原始单据 AI 提取 + 三单交叉核对表 */}
-        {showLeftPanel && (
-          <aside className="w-72 shrink-0 bg-white border-r border-slate-200 flex flex-col overflow-y-auto p-3.5 space-y-4">
+        <aside
+          className={`${mobilePane === 'docs' ? 'flex' : 'hidden'} ${
+            showLeftPanel ? 'lg:flex' : 'lg:hidden'
+          } w-full lg:w-72 shrink-0 bg-white lg:border-r border-slate-200 flex-col overflow-y-auto p-3.5 pb-20 lg:pb-3.5 space-y-4`}
+        >
             {/* 上传 / 粘贴文字 AI 提取 */}
             <div className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
@@ -1651,17 +1716,20 @@ export const Workspace: React.FC<WorkspaceProps> = ({
               </div>
             </div>
           </aside>
-        )}
 
         {/* 中栏：报关单表头 + 商品明细 + 实时税费速览 */}
-        <main className="flex-1 min-w-0 overflow-y-auto p-4 space-y-4 bg-slate-50">
+        <main
+          className={`${
+            mobilePane === 'form' ? 'block' : 'hidden'
+          } lg:block flex-1 min-w-0 overflow-y-auto p-3 sm:p-4 pb-20 lg:pb-4 space-y-4 bg-slate-50`}
+        >
           {/* 一、报关单表头区 */}
-          <section className="bg-white rounded-xl border border-slate-200 p-4 space-y-3.5">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+          <section className="bg-white rounded-xl border border-slate-200 p-3.5 sm:p-4 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
               <h2 className="text-sm font-bold text-slate-900">
                 一、报关单表头信息（{dec.direction === 'import' ? '进口' : '出口'}）
               </h2>
-              <div className="flex items-center gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
                 {domesticProfiles.length > 0 && (
                   <select
                     defaultValue=""
@@ -2082,7 +2150,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                     className="rounded-xl border border-slate-200 bg-slate-50/50 p-3.5 space-y-2.5 text-xs"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                         <span className="px-2 py-0.5 rounded bg-slate-800 text-white font-mono font-bold">
                           第 {item.itemNo} 项
                         </span>
@@ -2417,7 +2485,11 @@ export const Workspace: React.FC<WorkspaceProps> = ({
         </main>
 
         {/* 右栏：实时智能审单中心 */}
-        <aside className="w-80 shrink-0 bg-white border-l border-slate-200 flex flex-col overflow-hidden">
+        <aside
+          className={`${
+            mobilePane === 'audit' ? 'flex' : 'hidden'
+          } lg:flex w-full lg:w-80 shrink-0 bg-white lg:border-l border-slate-200 flex-col overflow-hidden`}
+        >
           <div className="p-4 border-b border-slate-200 space-y-3 bg-slate-50/70">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-slate-900">智能审单中心</h3>
@@ -2810,7 +2882,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                 placeholder="输入品名、关键词或 2~10 位 HS 编码，同步检索公司库与 2026 全量 8,972 条税则..."
                 className="w-full text-sm border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:border-blue-500"
               />
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                 <button
                   type="button"
                   onClick={() => setHsPickerTab('company')}
@@ -2864,7 +2936,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                       className="p-3 rounded-lg border border-slate-200 hover:border-blue-400 hover:bg-blue-50/40 cursor-pointer flex items-center justify-between gap-3"
                     >
                       <div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                           <span className="font-mono font-bold text-blue-700 text-sm">{entry.hsCode}</span>
                           <span className="font-semibold text-slate-900 text-sm">{entry.name}</span>
                         </div>
@@ -2889,7 +2961,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                     className="p-3 rounded-lg border border-slate-200 hover:border-blue-400 hover:bg-blue-50/40 cursor-pointer flex items-center justify-between gap-3"
                   >
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                         <span className="font-mono font-bold text-blue-700 text-sm">{entry.formattedCode}</span>
                         <span className="font-semibold text-slate-900 text-sm truncate">{entry.name}</span>
                       </div>
