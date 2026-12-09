@@ -80,7 +80,7 @@ interface WorkspaceProps {
   hsLibrary: HsLibraryEntry[];
   autoOpenCopyGuide?: boolean;
   initialMissingToConfirm?: string[];
-  onRefreshHsLibrary?: () => void;
+  onRefreshHsLibrary?: (nextList?: HsLibraryEntry[]) => void;
   onSwitchDeclaration?: (nextId: string) => void;
   onBack: () => void;
   onAskMentor?: (displayQuestion: string, question: string, summary: string) => void;
@@ -482,7 +482,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
     try {
       await api.updateDeclaration(dec.id, dec);
       const res = await api.archiveDeclarationToLibrary(dec.id, dec);
-      onRefreshHsLibrary?.();
+      onRefreshHsLibrary?.(res.hsLibrary);
       onNotify(
         `已归档沉淀进公司品名库：新增 ${res.createdCount} 项、更新 ${res.updatedCount} 项${res.skippedCount > 0 ? `（跳过 ${res.skippedCount} 项无完整编码商品）` : ''}，下次传同类货优先 100% 自动带出！`,
         'success'
@@ -616,11 +616,13 @@ export const Workspace: React.FC<WorkspaceProps> = ({
       ...dec,
       items: [...dec.items, ...matchedItems].map((it, i) => ({ ...it, itemNo: i + 1 })),
     };
-    const enriched = await enrichItemsFromTariff2026(nextDec, hsLibrary);
-    setDec(enriched);
+    setDec(nextDec);
     setPasteText('');
     setShowPasteModal(false);
-    onNotify(`已从表格成功导入 ${matchedItems.length} 行商品，并已自动匹配公司库与 2026 税则库`, 'success');
+    onNotify(`已从表格成功导入 ${matchedItems.length} 行商品，正在后台补齐 2026 税则参考信息`, 'success');
+    void enrichItemsFromTariff2026(nextDec, hsLibrary).then((enriched) => {
+      if (enriched !== nextDec) setDec(enriched);
+    });
   };
 
   const handleAiDeepAudit = async () => {
@@ -1236,7 +1238,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
           <input
             value={dec.internalNo}
             onChange={(e) => updateHeader('internalNo', e.target.value)}
-            className="font-mono font-bold text-sm text-slate-900 border border-transparent hover:border-slate-300 focus:border-blue-500 rounded px-2 py-1 w-28 sm:w-36 focus:outline-none"
+            className="font-mono font-bold text-sm text-slate-900 border border-transparent hover:border-slate-300 focus:border-blue-500 rounded px-2 py-1 w-36 sm:w-40 focus:outline-none"
           />
 
           <select

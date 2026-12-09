@@ -84,24 +84,69 @@ export interface ExtractResponse {
   };
 }
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, { credentials: 'same-origin', ...init });
-  if (!res.ok) {
-    let msg = `请求失败 (${res.status})`;
-    let code = '';
-    try {
-      const data = (await res.json()) as { error?: string; code?: string };
-      if (data.error) msg = data.error;
-      if (data.code) code = data.code;
-    } catch {
-      // ignore
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = 30000
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, {
+      credentials: 'same-origin',
+      ...init,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('网络响应超时，请稍后重试');
     }
-    if (res.status === 401 && code === 'UNAUTHORIZED' && !url.startsWith('/api/auth/')) {
-      window.dispatchEvent(new CustomEvent('tg-auth-expired', { detail: msg }));
-    }
-    throw new Error(msg);
+    throw err;
+  } finally {
+    window.clearTimeout(timer);
   }
-  return (await res.json()) as T;
+}
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const method = (init?.method || 'GET').toUpperCase();
+  const isAiSlow = url.includes('/extract') || url.includes('/audit/ai') || url.includes('/ai-lesson') || url.includes('/mentor/');
+  const timeoutMs = isAiSlow ? 90000 : 30000;
+  const maxAttempts = method === 'GET' ? 2 : 1;
+
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const res = await fetchWithTimeout(url, init, timeoutMs);
+      if (!res.ok) {
+        if (attempt < maxAttempts && (res.status === 502 || res.status === 503 || res.status === 504)) {
+          await new Promise((r) => window.setTimeout(r, 600));
+          continue;
+        }
+        let msg = `请求失败 (${res.status})`;
+        let code = '';
+        try {
+          const data = (await res.json()) as { error?: string; code?: string };
+          if (data.error) msg = data.error;
+          if (data.code) code = data.code;
+        } catch {
+          // ignore
+        }
+        if (res.status === 401 && code === 'UNAUTHORIZED' && !url.startsWith('/api/auth/')) {
+          window.dispatchEvent(new CustomEvent('tg-auth-expired', { detail: msg }));
+        }
+        throw new Error(msg);
+      }
+      return (await res.json()) as T;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < maxAttempts) {
+        await new Promise((r) => window.setTimeout(r, 600));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('请求失败');
 }
 
 export const api = {
@@ -375,9 +420,8 @@ export const api = {
   },
 
   async downloadExcel(declaration: Declaration) {
-    const res = await fetch('/api/declarations/export/excel', {
+    const res = await fetchWithTimeout('/api/declarations/export/excel', {
       method: 'POST',
-      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(declaration),
     });
@@ -394,9 +438,8 @@ export const api = {
   },
 
   async downloadXml(declaration: Declaration) {
-    const res = await fetch('/api/declarations/export/xml', {
+    const res = await fetchWithTimeout('/api/declarations/export/xml', {
       method: 'POST',
-      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(declaration),
     });
@@ -413,9 +456,8 @@ export const api = {
   },
 
   async downloadInvoiceNotice(declaration: Declaration) {
-    const res = await fetch('/api/declarations/export/invoice-notice', {
+    const res = await fetchWithTimeout('/api/declarations/export/invoice-notice', {
       method: 'POST',
-      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(declaration),
     });
@@ -435,9 +477,12 @@ export const api = {
     const sp = new URLSearchParams();
     if (month && month !== 'all') sp.set('month', month);
     if (direction && direction !== 'all') sp.set('direction', direction);
-    const res = await fetch(`/api/declarations/export/monthly-ledger?${sp.toString()}`, {
-      credentials: 'same-origin',
-    });
+    const urlPath = `/api/declarations/export/monthly-ledger?${sp.toString()}`;
+    let res = await fetchWithTimeout(urlPath, {}, 30000);
+    if (!res.ok && (res.status === 502 || res.status === 503 || res.status === 504)) {
+      await new Promise((r) => window.setTimeout(r, 600));
+      res = await fetchWithTimeout(urlPath, {}, 30000);
+    }
     if (!res.ok) throw new Error('导出月度对账汇总表失败');
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);

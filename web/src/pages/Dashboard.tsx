@@ -576,13 +576,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
             : 'border-blue-300/80 bg-gradient-to-r from-blue-50/70 via-white to-indigo-50/60'
         }`}
       >
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1.5 min-w-0 flex-1">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div className="space-y-1.5 min-w-0 lg:min-w-[320px] flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#0f294a] text-white!">
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#0f294a] text-white! shrink-0">
                 <Sparkles className="w-3.5 h-3.5" /> 一步直出照抄底稿
               </span>
-              <span className="text-sm font-bold text-slate-900">
+              <span className="text-sm font-bold text-slate-900 leading-snug">
                 把一整套发票 + 箱单 + 运单/六联单拖进来，自动补全 HS 编码与退税率，直出单一窗口 XML 与成套单证
               </span>
             </div>
@@ -593,7 +593,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </p>
           </div>
 
-          <div className="w-full sm:w-auto flex flex-wrap items-center gap-2">
+          <div className="w-full lg:w-auto flex flex-wrap items-center gap-2 shrink-0">
             <div className="inline-flex rounded-lg border border-slate-200 p-0.5 bg-white text-xs shrink-0">
               <button
                 type="button"

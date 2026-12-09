@@ -233,7 +233,12 @@ export const App: React.FC = () => {
       setCurrentUser(null);
       setSettings(null);
       setHsLibrary([]);
-      setTab('map');
+      setToolSubTab('free_dashboard');
+      setTab(
+        typeof window !== 'undefined' && window.localStorage.getItem('tg_ui_mode') === 'training'
+          ? 'map'
+          : 'tools'
+      );
       void loadBootstrap();
       notify(msg, 'error');
     };
@@ -269,7 +274,12 @@ export const App: React.FC = () => {
     setBootstrap((prev) =>
       prev ? { ...prev, hasAdmin: true, authenticated: true, user } : null
     );
-    setTab('map');
+    if (uiMode === 'pro') {
+      setToolSubTab('free_dashboard');
+      setTab('tools');
+    } else {
+      setTab('map');
+    }
     if (welcomeMsg) notify(welcomeMsg, 'success');
   };
 
@@ -284,7 +294,12 @@ export const App: React.FC = () => {
     setSettings(null);
     setHsLibrary([]);
     setActiveDecId(null);
-    setTab('map');
+    if (uiMode === 'pro') {
+      setToolSubTab('free_dashboard');
+      setTab('tools');
+    } else {
+      setTab('map');
+    }
     void loadBootstrap();
     notify('已安全退出登录', 'info');
   };
@@ -351,7 +366,7 @@ export const App: React.FC = () => {
           : {}),
         ...(defaults.transportMode ? { transportMode: defaults.transportMode } : {}),
       });
-      notify(`已新建自由练习单：${created.internalNo}`, 'success');
+      notify(`已新建报关单：${created.internalNo}`, 'success');
       handleOpenFreeWorkspace(created.id);
     } catch (err) {
       notify(err instanceof Error ? err.message : '新建失败', 'error');
@@ -986,7 +1001,10 @@ export const App: React.FC = () => {
             hsLibrary={hsLibrary}
             autoOpenCopyGuide={Boolean(workspaceLaunchOpts.autoOpenCopyGuide)}
             initialMissingToConfirm={workspaceLaunchOpts.missingToConfirm}
-            onRefreshHsLibrary={() => refreshHs()}
+            onRefreshHsLibrary={(nextList) => {
+              if (nextList) setHsLibrary(nextList);
+              else refreshHs();
+            }}
             onSwitchDeclaration={(nextId) => setActiveDecId(nextId)}
             onBack={() => {
               setWorkspaceLaunchOpts({});
