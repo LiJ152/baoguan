@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   ExternalLink,
+  FileCode2,
   FileSpreadsheet,
   Printer,
   ClipboardList,
@@ -30,6 +31,7 @@ interface CopyGuideModalProps {
   onOpenSpecModal: (itemIndex: number) => void;
   onOpenDraftPreview: () => void;
   onExportExcel: () => void;
+  onExportXml?: () => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
@@ -61,6 +63,7 @@ export const CopyGuideModal: React.FC<CopyGuideModalProps> = ({
   onOpenSpecModal,
   onOpenDraftPreview,
   onExportExcel,
+  onExportXml,
   onNotify,
 }) => {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -82,6 +85,8 @@ export const CopyGuideModal: React.FC<CopyGuideModalProps> = ({
   }, [auditReport.issues]);
 
   const isImport = dec.direction === 'import';
+  const isRoad = (dec.transportMode || '').includes('公路');
+  const isRail = (dec.transportMode || '').includes('铁路');
 
   const headerRows = useMemo<GuideRow[]>(() => {
     const resolveStatus = (
@@ -123,7 +128,9 @@ export const CopyGuideModal: React.FC<CopyGuideModalProps> = ({
         value: dec.importExportDate,
         fieldPath: 'header.importExportDate',
         status: resolveStatus('header.importExportDate', dec.importExportDate, { defaultLike: true }),
-        tip: '进口按到港申报日期，出口按预计装船日期',
+        tip: isRoad
+          ? '陆运进口按到口岸日期，出口按预计发车/过卡日期'
+          : '进口按到港申报日期，出口按预计装船/起飞日期',
       },
       {
         id: 'domesticConsignee',
@@ -164,17 +171,19 @@ export const CopyGuideModal: React.FC<CopyGuideModalProps> = ({
       },
       {
         id: 'vesselName',
-        label: '运输工具名称及航次号',
+        label: isRoad ? '车牌号 / 跨境车次' : isRail ? '班列车次 / 车皮号' : '运输工具名称及航次号',
         value: dec.vesselName,
         fieldPath: 'header.vesselName',
-        status: resolveStatus('header.vesselName', dec.vesselName, { required: true }),
+        status: resolveStatus('header.vesselName', dec.vesselName, { required: !isRoad }),
+        tip: isRoad ? '填写与电子公路舱单绑定的跨境车牌号（中港车/中越车/中亚卡车）' : undefined,
       },
       {
         id: 'blNo',
-        label: '提运单号',
+        label: isRoad ? '公路舱单 / 载货清单号 / CMR' : isRail ? '国际铁路运单号' : '提运单号',
         value: dec.blNo,
         fieldPath: 'header.blNo',
-        status: resolveStatus('header.blNo', dec.blNo, { required: true }),
+        status: resolveStatus('header.blNo', dec.blNo, { required: !isRoad }),
+        tip: isRoad ? '中港六联单号、公路电子舱单号或 CMR 运单号，部分小口岸无单可核实留空' : undefined,
       },
       {
         id: 'tradeMode',
@@ -214,7 +223,13 @@ export const CopyGuideModal: React.FC<CopyGuideModalProps> = ({
       },
       {
         id: 'portOfLoadingOrDest',
-        label: isImport ? '经停港 / 装货港' : '指运港',
+        label: isImport
+          ? isRoad
+            ? '境外起运口岸 / 启运地'
+            : '经停港 / 装货港'
+          : isRoad
+            ? '境外目的地 / 边境口岸'
+            : '指运港',
         value: dec.portOfLoadingOrDest,
         fieldPath: 'header.portOfLoadingOrDest',
         status: resolveStatus('header.portOfLoadingOrDest', dec.portOfLoadingOrDest, { required: true }),
@@ -276,7 +291,12 @@ export const CopyGuideModal: React.FC<CopyGuideModalProps> = ({
         status: resolveStatus('header.freight', dec.freight, {
           required: isImport && dec.incoterm === 'FOB',
         }),
-        tip: isImport && dec.incoterm === 'FOB' ? '进口 FOB 必填实际海空运费' : undefined,
+        tip:
+          isImport && dec.incoterm === 'FOB'
+            ? isRoad
+              ? '陆运进口 FOB 必填「境外起运地→我国边境口岸」境外段运费'
+              : '进口 FOB 必填实际国际运费'
+            : undefined,
       },
       {
         id: 'insurance',
@@ -295,11 +315,15 @@ export const CopyGuideModal: React.FC<CopyGuideModalProps> = ({
       },
       {
         id: 'containerNo',
-        label: '集装箱号',
+        label: isRoad ? '挂车号 / 厢号（选填）' : '集装箱号',
         value: dec.containerNo || '',
         fieldPath: 'header.containerNo',
         status: dec.containerNo ? 'ready' : 'confirm',
-        tip: dec.containerNo ? undefined : '海运整柜请核对提单柜号，拼箱/空运留空',
+        tip: dec.containerNo
+          ? undefined
+          : isRoad
+            ? '陆运普通厢式货车/零担拼车可留空，集装箱拖车再填柜号'
+            : '海运整柜请核对提单柜号，拼箱/空运留空',
       },
       {
         id: 'marksAndRemarks',
@@ -323,7 +347,7 @@ export const CopyGuideModal: React.FC<CopyGuideModalProps> = ({
       },
     ];
     return rows;
-  }, [dec, errorFieldSet, warningFieldSet, isImport]);
+  }, [dec, errorFieldSet, warningFieldSet, isImport, isRoad, isRail]);
 
   const attachedDocs = useMemo(() => deriveAttachedDocsChecklist(dec), [dec]);
 
@@ -743,12 +767,21 @@ export const CopyGuideModal: React.FC<CopyGuideModalProps> = ({
             >
               <Printer className="w-3.5 h-3.5" /> 打印标准草单
             </button>
+            {onExportXml && (
+              <button
+                type="button"
+                onClick={onExportXml}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white! bg-[#0f294a] hover:bg-blue-900 rounded-lg shadow-xs"
+              >
+                <FileCode2 className="w-3.5 h-3.5" /> 导出单一窗口 XML（直接导入）
+              </button>
+            )}
             <button
               type="button"
               onClick={onExportExcel}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white! bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-xs"
             >
-              <FileSpreadsheet className="w-3.5 h-3.5" /> 导出单一窗口 Excel
+              <FileSpreadsheet className="w-3.5 h-3.5" /> 导出成套口岸单证包 Excel
             </button>
           </div>
         </div>

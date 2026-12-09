@@ -4,8 +4,12 @@ import { runDeclarationAudit } from '../shared/rules/auditEngine.js';
 import { calculateDeclarationTaxes } from '../shared/tax/taxCalculator.js';
 import { INITIAL_DECLARATIONS } from '../server/db/seedData.js';
 import { exportDeclarationExcel } from '../server/services/exporter/excelExporter.js';
+import { exportSingleWindowXml } from '../server/services/exporter/singleWindowXmlExporter.js';
 import { Declaration, normalizePackageType } from '../shared/types/index.js';
-import { filterAndDedupAiIssues } from '../server/services/ai/aiService.js';
+import {
+  enrichExtractedItemsWithCatalog,
+  filterAndDedupAiIssues,
+} from '../server/services/ai/aiService.js';
 
 function clone<T>(v: T): T {
   return JSON.parse(JSON.stringify(v)) as T;
@@ -119,8 +123,8 @@ describe('完税价格与综合税费计算引擎 (taxCalculator)', () => {
   });
 });
 
-describe('单一窗口 Excel 模板导出 (excelExporter)', () => {
-  it('生成包含表头、商品明细与审单报告 3 个工作表的合法 xlsx 文件', async () => {
+describe('成套口岸单证包 Excel 导出 (excelExporter)', () => {
+  it('生成包含表头、商品明细、商业发票、装箱单与审单报告 5 个工作表的合法 xlsx 文件', async () => {
     const dec = clone(INITIAL_DECLARATIONS[0]);
     const buf = await exportDeclarationExcel(dec);
     expect(buf.byteLength).toBeGreaterThan(5000);
@@ -131,9 +135,48 @@ describe('单一窗口 Excel 模板导出 (excelExporter)', () => {
     expect(sheetNames).toEqual([
       '报关单表头',
       '商品明细（单一窗口导入）',
+      '商业发票 (Invoice)',
+      '装箱单 (Packing List)',
       '审单与税费核对报告',
     ]);
     expect(wb.getWorksheet('商品明细（单一窗口导入）')?.rowCount).toBe(3); // 标题行 + 2项商品
+  });
+});
+
+describe('单一窗口标准 XML 导入报文导出 (singleWindowXmlExporter)', () => {
+  it('准确映射公路运输(4)、边境小额(0139)、出口标记(E)并安全转义 XML 特殊字符', () => {
+    const dec = clone(INITIAL_DECLARATIONS[1]);
+    dec.transportMode = '公路运输';
+    dec.tradeMode = '边境小额贸易(0139)';
+    dec.overseasConsignor = 'VIETNAM A & B TRADING <CO.>';
+    const xml = exportSingleWindowXml(dec);
+    expect(xml).toContain('<?xml version="1.0" encoding="UTF-8"?>');
+    expect(xml).toContain('<IEFlag>E</IEFlag>');
+    expect(xml).toContain('<TrafMode>4</TrafMode>');
+    expect(xml).toContain('<TradeMode>0139</TradeMode>');
+    expect(xml).toContain('VIETNAM A &amp; B TRADING &lt;CO.&gt;');
+    expect(xml).toContain('<DecLists>');
+    expect(xml).toContain('<CodeTS>');
+  });
+});
+
+describe('AI 识单 2026 税则库兜底自动补全 HS 码与退税率 (enrichExtractedItemsWithCatalog)', () => {
+  it('当 AI 未返回 HS 编码时自动按品名命中 2026 全量税则库补回 10 位参考码与出口退税率', () => {
+    const enriched = enrichExtractedItemsWithCatalog([
+      {
+        name: '锂离子蓄电池',
+        enName: 'Lithium-ion battery',
+        qty: 20,
+        unit: '套',
+        unitPrice: 500,
+        totalPrice: 10000,
+      },
+    ]);
+    expect(enriched.length).toBe(1);
+    expect(enriched[0].hsCode).toMatch(/^\d{10}$/);
+    expect(enriched[0].hsCode?.startsWith('850760')).toBe(true);
+    expect(enriched[0].legalUnit1).toBeTruthy();
+    expect(typeof enriched[0].exportRebateRate).toBe('number');
   });
 });
 

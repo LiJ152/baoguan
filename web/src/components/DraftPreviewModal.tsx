@@ -19,6 +19,8 @@ export const DraftPreviewModal: React.FC<DraftPreviewModalProps> = ({
   if (!open) return null;
 
   const isImport = declaration.direction === 'import';
+  const isRoad = (declaration.transportMode || '').includes('公路');
+  const isRail = (declaration.transportMode || '').includes('铁路');
   const tax = calculateDeclarationTaxes(declaration, { autoEstimateInsurance: true });
   const totalForeign = declaration.items.reduce((s, it) => s + (Number(it.totalPrice) || 0), 0);
 
@@ -40,7 +42,7 @@ export const DraftPreviewModal: React.FC<DraftPreviewModalProps> = ({
               onClick={onExportExcel}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg"
             >
-              <FileSpreadsheet className="w-4 h-4" /> 导出单一窗口 Excel
+              <FileSpreadsheet className="w-4 h-4" /> 导出成套口岸单证包 Excel
             </button>
             <button
               onClick={() => window.print()}
@@ -109,11 +111,15 @@ export const DraftPreviewModal: React.FC<DraftPreviewModalProps> = ({
                     <div className="font-medium mt-0.5">{declaration.transportMode || '-'}</div>
                   </td>
                   <td className="border border-slate-700 p-1.5">
-                    <div className="text-xs text-slate-700">运输工具名称及航次号</div>
+                    <div className="text-xs text-slate-700">
+                      {isRoad ? '车牌号 / 跨境车次' : isRail ? '班列车次 / 车皮号' : '运输工具名称及航次号'}
+                    </div>
                     <div className="font-medium mt-0.5">{declaration.vesselName || '-'}</div>
                   </td>
                   <td className="border border-slate-700 p-1.5">
-                    <div className="text-xs text-slate-700">提运单号</div>
+                    <div className="text-xs text-slate-700">
+                      {isRoad ? '公路舱单 / 载货清单号 / CMR' : isRail ? '铁路运单号' : '提运单号'}
+                    </div>
                     <div className="font-semibold font-mono mt-0.5">{declaration.blNo || '-'}</div>
                   </td>
                 </tr>
@@ -151,11 +157,13 @@ export const DraftPreviewModal: React.FC<DraftPreviewModalProps> = ({
                     <div className="font-medium mt-0.5">{declaration.originOrDestCountry || '-'}</div>
                   </td>
                   <td className="border border-slate-700 p-1.5">
-                    <div className="text-xs text-slate-700">{isImport ? '经停港/装货港' : '指运港'}</div>
+                    <div className="text-xs text-slate-700">
+                      {isImport ? (isRoad ? '境外起运口岸' : '经停港/装货港') : isRoad ? '境外目的地/口岸' : '指运港'}
+                    </div>
                     <div className="font-medium mt-0.5">{declaration.portOfLoadingOrDest || '-'}</div>
                   </td>
                   <td className="border border-slate-700 p-1.5">
-                    <div className="text-xs text-slate-700">集装箱号</div>
+                    <div className="text-xs text-slate-700">{isRoad ? '挂车号 / 柜号' : '集装箱号'}</div>
                     <div className="font-medium font-mono mt-0.5">{declaration.containerNo || '-'}</div>
                   </td>
                 </tr>

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Save,
+  FileCode2,
   FileSpreadsheet,
   Printer,
   Sparkles,
@@ -414,9 +415,18 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   const handleExportExcel = async () => {
     try {
       await api.downloadExcel(dec);
-      onNotify('已生成并下载单一窗口导入 Excel 模板', 'success');
+      onNotify('已生成并下载成套口岸单证包（报关草单 + 商品明细 + 商业发票 + 装箱单 + 核对报告）', 'success');
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : '导出 Excel 失败', 'error');
+      onNotify(err instanceof Error ? err.message : '导出成套口岸单证包失败', 'error');
+    }
+  };
+
+  const handleExportXml = async () => {
+    try {
+      await api.downloadXml(dec);
+      onNotify('已导出中国国际贸易单一窗口标准导入 XML 报文，可直接在单一窗口客户端导入', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '导出单一窗口 XML 失败', 'error');
     }
   };
 
@@ -1080,16 +1090,16 @@ export const Workspace: React.FC<WorkspaceProps> = ({
               <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
             </button>
             {moreMenuOpen && (
-              <div className="absolute right-0 mt-1.5 w-44 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-40">
+              <div className="absolute right-0 mt-1.5 w-60 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-40">
                 <button
                   type="button"
                   onClick={() => {
                     setMoreMenuOpen(false);
-                    setShowDraftModal(true);
+                    void handleExportXml();
                   }}
-                  className="w-full px-3.5 py-2 text-left text-xs font-medium text-slate-800 hover:bg-slate-50 flex items-center gap-2"
+                  className="w-full px-3.5 py-2 text-left text-xs font-semibold text-[#0f294a] hover:bg-blue-50 flex items-center gap-2"
                 >
-                  <Printer className="w-3.5 h-3.5 text-slate-600" /> 预览 / 打印草单
+                  <FileCode2 className="w-3.5 h-3.5 text-blue-700 shrink-0" /> 导出单一窗口标准 XML（直接导入）
                 </button>
                 <button
                   type="button"
@@ -1099,7 +1109,17 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                   }}
                   className="w-full px-3.5 py-2 text-left text-xs font-medium text-emerald-800 hover:bg-emerald-50 flex items-center gap-2"
                 >
-                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" /> 导出单一窗口表
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 shrink-0" /> 导出成套口岸单证包（发票+箱单+草单）
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setShowDraftModal(true);
+                  }}
+                  className="w-full px-3.5 py-2 text-left text-xs font-medium text-slate-800 hover:bg-slate-50 flex items-center gap-2"
+                >
+                  <Printer className="w-3.5 h-3.5 text-slate-600 shrink-0" /> 预览 / 打印标准草单
                 </button>
                 <div className="my-1 border-t border-slate-100" />
                 <button
@@ -1110,7 +1130,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                   }}
                   className="w-full px-3.5 py-2 text-left text-xs font-medium text-slate-800 hover:bg-slate-50 flex items-center gap-2"
                 >
-                  <BookmarkPlus className="w-3.5 h-3.5 text-indigo-600" /> 存为常用客户模板
+                  <BookmarkPlus className="w-3.5 h-3.5 text-indigo-600 shrink-0" /> 存为常用客户模板
                 </button>
               </div>
             )}
@@ -1393,7 +1413,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                   <option value="auto">自动判断单据类型（推荐）</option>
                   <option value="invoice">商业发票 (Invoice)</option>
                   <option value="packing_list">装箱单 (Packing List)</option>
-                  <option value="bill_of_lading">提运单 (B/L / AWB)</option>
+                  <option value="bill_of_lading">公路运单/六联单/CMR 或 海空提运单</option>
                   <option value="contract">外贸合同 (Contract)</option>
                 </select>
               )}
@@ -1662,11 +1682,21 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                 </div>
               </div>
 
-              {/* 提运单 */}
+              {/* 运单 / 公路舱单 */}
               <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 space-y-2 text-xs">
-                <div className="font-semibold text-slate-700">3. 提运单 (B/L / AWB)</div>
+                <div className="font-semibold text-slate-700">
+                  {dec.transportMode.includes('公路')
+                    ? '3. 公路运单 / 载货清单 (六联单 / CMR)'
+                    : dec.transportMode.includes('铁路')
+                      ? '3. 铁路运单 (SMGS)'
+                      : dec.transportMode.includes('航空')
+                        ? '3. 航空运单 (AWB)'
+                        : '3. 提运单 (B/L)'}
+                </div>
                 <div>
-                  <label className="text-xs text-slate-600">提运单号</label>
+                  <label className="text-xs text-slate-600">
+                    {dec.transportMode.includes('公路') ? '公路舱单 / 运单号' : '提运单号'}
+                  </label>
                   <input
                     value={dec.crossCheck?.billOfLading?.blNo ?? ''}
                     onChange={(e) =>
@@ -1680,7 +1710,9 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
                   <div>
-                    <label className="text-xs text-slate-600">提单件数</label>
+                    <label className="text-xs text-slate-600">
+                      {dec.transportMode.includes('公路') ? '舱单件数' : '提单件数'}
+                    </label>
                     <input
                       type="number"
                       value={dec.crossCheck?.billOfLading?.packages ?? ''}
@@ -1697,7 +1729,9 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="text-xs text-slate-600">提单毛重 KG</label>
+                    <label className="text-xs text-slate-600">
+                      {dec.transportMode.includes('公路') ? '舱单毛重 KG' : '提单毛重 KG'}
+                    </label>
                     <input
                       type="number"
                       value={dec.crossCheck?.billOfLading?.grossWeight ?? ''}
@@ -2482,28 +2516,48 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                   </div>
                 </div>
               </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                <div className="bg-slate-800/80 rounded-lg p-2.5">
-                  <div className="text-slate-200">出口成交总货值 ({dec.currency})</div>
-                  <div className="font-mono font-bold text-sm mt-0.5">
-                    {taxResult.totalGoodsValueForeign.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
+            ) : (() => {
+              const fxRate = Number(dec.exchangeRate || 7.2);
+              const itemsWithRebate = dec.items.filter(
+                (it) => typeof it.exportRebateRate === 'number'
+              );
+              const estExportRebateCny = dec.items.reduce((sum, it) => {
+                const r = typeof it.exportRebateRate === 'number' ? it.exportRebateRate : 0;
+                return sum + (Number(it.totalPrice || 0) * fxRate * r) / 100;
+              }, 0);
+              return (
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
+                  <div className="bg-slate-800/80 rounded-lg p-2.5">
+                    <div className="text-slate-200">出口成交总货值 ({dec.currency})</div>
+                    <div className="font-mono font-bold text-sm mt-0.5">
+                      {taxResult.totalGoodsValueForeign.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
+                    </div>
+                  </div>
+                  <div className="bg-slate-800/80 rounded-lg p-2.5">
+                    <div className="text-slate-200">折合人民币离岸参考 (CNY)</div>
+                    <div className="font-mono font-bold text-sm text-amber-300 mt-0.5">
+                      ¥ {taxResult.totalDutiableValueCny.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
+                    </div>
+                  </div>
+                  <div className="bg-emerald-950/80 border border-emerald-700/60 rounded-lg p-2.5">
+                    <div className="text-emerald-300">
+                      预计出口退税参考 ({itemsWithRebate.length}/{dec.items.length} 项已配退税率)
+                    </div>
+                    <div className="font-mono font-bold text-base text-emerald-400 mt-0.5">
+                      {itemsWithRebate.length > 0
+                        ? `¥ ${estExportRebateCny.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}`
+                        : '补齐 10 位 HS 码自动算'}
+                    </div>
+                  </div>
+                  <div className="bg-slate-800/80 rounded-lg p-2.5">
+                    <div className="text-sky-300 font-semibold">退税开票核对提醒</div>
+                    <div className="text-xs text-slate-200 mt-0.5 leading-snug">
+                      报关单品名、法定单位与数量须与工厂增值税专票一致，留存公路舱单/运单与收汇水单备查
+                    </div>
                   </div>
                 </div>
-                <div className="bg-slate-800/80 rounded-lg p-2.5">
-                  <div className="text-slate-200">折合人民币离岸参考 (CNY)</div>
-                  <div className="font-mono font-bold text-sm text-amber-300 mt-0.5">
-                    ¥ {taxResult.totalDutiableValueCny.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}
-                  </div>
-                </div>
-                <div className="bg-emerald-950/80 border border-emerald-700/60 rounded-lg p-2.5">
-                  <div className="text-emerald-300">出口征免税提示</div>
-                  <div className="text-xs text-emerald-100 mt-1">
-                    一般贸易出口通常免征出口关税，以实际 FOB 离岸价办理退税核算
-                  </div>
-                </div>
-              </div>
-            )}
+              );
+            })()}
           </section>
         </main>
 
@@ -3031,6 +3085,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
           onOpenSpecModal={(idx) => setSpecModalIndex(idx)}
           onOpenDraftPreview={() => setShowDraftModal(true)}
           onExportExcel={() => void handleExportExcel()}
+          onExportXml={() => void handleExportXml()}
           onNotify={onNotify}
         />
       )}

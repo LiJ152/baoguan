@@ -367,12 +367,31 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(declaration),
     });
-    if (!res.ok) throw new Error('导出 Excel 失败');
+    if (!res.ok) throw new Error('导出成套口岸单证包失败');
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `报关单_${declaration.internalNo || 'export'}_单一窗口模板.xlsx`;
+    a.download = `成套口岸单证包_${declaration.internalNo || 'export'}.xlsx`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+
+  async downloadXml(declaration: Declaration) {
+    const res = await fetch('/api/declarations/export/xml', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(declaration),
+    });
+    if (!res.ok) throw new Error('导出单一窗口 XML 失败');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `单一窗口导入报文_${declaration.internalNo || 'export'}.xml`;
     document.body.appendChild(a);
     a.click();
     a.remove();

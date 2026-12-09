@@ -56,6 +56,7 @@ import {
   testAiConnection,
 } from './services/ai/aiService.js';
 import { exportDeclarationExcel } from './services/exporter/excelExporter.js';
+import { exportSingleWindowXml } from './services/exporter/singleWindowXmlExporter.js';
 import { trainingRouter } from './routes/training.js';
 import { authRouter } from './routes/auth.js';
 import { adminRouter } from './routes/admin.js';
@@ -174,7 +175,7 @@ app.post('/api/declarations', requireAuth, (req, res) => {
       domesticCreditCode: body.domesticCreditCode || '',
       overseasConsignor: body.overseasConsignor || '',
       consumptionUnit: body.consumptionUnit || '',
-      transportMode: body.transportMode || '水路运输',
+      transportMode: body.transportMode || '公路运输',
       vesselName: body.vesselName || '',
       blNo: body.blNo || '',
       tradeMode: body.tradeMode || '一般贸易',
@@ -467,13 +468,13 @@ app.post('/api/documents/extract-text', requireAuth, async (req, res) => {
 });
 
 // ==========================================
-// 单一窗口 Excel 导出
+// 成套口岸单证包 Excel & 单一窗口标准 XML 导出
 // ==========================================
 app.post('/api/declarations/export/excel', requireAuth, async (req, res) => {
   try {
     const dec = req.body as Declaration;
     const buffer = await exportDeclarationExcel(dec);
-    const fileName = encodeURIComponent(`报关单_${dec.internalNo || 'export'}_单一窗口模板.xlsx`);
+    const fileName = encodeURIComponent(`成套口岸单证包_${dec.internalNo || 'export'}.xlsx`);
     res.setHeader(
       'Content-Type',
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -481,7 +482,20 @@ app.post('/api/declarations/export/excel', requireAuth, async (req, res) => {
     res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${fileName}`);
     res.send(buffer);
   } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : '导出 Excel 失败' });
+    res.status(500).json({ error: err instanceof Error ? err.message : '导出成套口岸单证包失败' });
+  }
+});
+
+app.post('/api/declarations/export/xml', requireAuth, (req, res) => {
+  try {
+    const dec = req.body as Declaration;
+    const xml = exportSingleWindowXml(dec);
+    const fileName = encodeURIComponent(`单一窗口导入报文_${dec.internalNo || 'export'}.xml`);
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${fileName}`);
+    res.send(Buffer.from(xml, 'utf-8'));
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : '导出单一窗口 XML 失败' });
   }
 });
 

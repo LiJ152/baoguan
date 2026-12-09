@@ -53,7 +53,7 @@ export const CrisisDrillLab: React.FC<CrisisDrillLabProps> = ({ onNotify }) => {
         <div className="min-w-0">
           <h1 className="text-lg font-bold text-slate-950 flex items-center gap-2">
             <ShieldAlert className="w-5 h-5 text-rose-600 shrink-0" />
-            口岸突发应急情景演练（10 大高频雷区）
+            口岸突发应急情景演练（{CRISIS_SCENARIOS.length} 大高频雷区 · 含陆运专场）
           </h1>
           <p className="text-xs text-slate-600 mt-1">
             真实上岗最怕遇到查验、删改单、单单打架或客户催着违规——先在这里练熟老关务标准处置与对外沟通话术
@@ -81,7 +81,7 @@ export const CrisisDrillLab: React.FC<CrisisDrillLabProps> = ({ onNotify }) => {
             onClick={() => {
               setSelectedMap({});
               setActiveIdx(0);
-              onNotify('已重置全部 10 个口岸应急场景', 'info');
+              onNotify(`已重置全部 ${CRISIS_SCENARIOS.length} 个口岸应急场景`, 'info');
             }}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-100 transition-colors"
           >

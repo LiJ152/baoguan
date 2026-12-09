@@ -95,6 +95,8 @@ export function mergeExtractionIntoDeclaration(
             dutyMode: '照章征税',
             mfnDutyRate: matchedHs ? matchedHs.mfnDutyRate : Number(it.mfnDutyRate) || 0,
             vatRate: matchedHs ? matchedHs.vatRate : Number(it.vatRate ?? 13),
+            exportRebateRate:
+              typeof it.exportRebateRate === 'number' ? it.exportRebateRate : undefined,
             consumptionTaxRate: cTaxRate,
             consumptionTaxMode: cTaxRate > 0 ? 'ad_valorem' : 'none',
             regulatoryConditions: matchedHs?.regulatoryConditions || it.regulatoryConditions || '',
@@ -149,6 +151,12 @@ export async function enrichItemsFromTariff2026(
           legalQty1: isWeightUnit ? Number(cur.netWeight || cur.qty || 1) : Number(cur.qty || 1),
           vatRate: tariff.vatRate,
           mfnDutyRate: cur.mfnDutyRate > 0 ? cur.mfnDutyRate : tariff.mfnDutyRate,
+          exportRebateRate:
+            cur.exportRebateRate !== undefined
+              ? cur.exportRebateRate
+              : tariff.exportRebateRate !== null
+                ? tariff.exportRebateRate
+                : undefined,
         };
         changed = true;
       } catch {

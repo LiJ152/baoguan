@@ -61,6 +61,7 @@ export interface DeclarationItem {
   quarantineCategories?: string; // 检验检疫类别，如 M/N
   mfnDutyRate: number; // 最惠国关税率 %
   vatRate: number; // 增值税率 %
+  exportRebateRate?: number; // 出口退税率 %
   consumptionTaxMode?: ConsumptionTaxMode;
   consumptionTaxRate?: number; // 消费税比例税率 %
   consumptionTaxSpecific?: number; // 消费税定额税率（元/单位）
@@ -472,10 +473,13 @@ export const INCOTERMS: { value: Incoterm; label: string; desc: string }[] = [
 
 export const TRADE_MODES = [
   '一般贸易',
+  '边境小额贸易(0139)',
+  '市场采购贸易(1039)',
   '进料对口',
   '来料加工',
   '跨境电商B2B直接出口(9710)',
   '跨境电商出口海外仓(9810)',
+  '跨境电商零售出口(9610)',
   '保税区仓储转口',
   '修理物品',
   '货样广告品',
@@ -484,10 +488,10 @@ export const TRADE_MODES = [
 ];
 
 export const TRANSPORT_MODES = [
-  '水路运输',
-  '航空运输',
   '公路运输',
   '铁路运输',
+  '水路运输',
+  '航空运输',
   '邮政运输',
   '保税区',
   '其他运输',

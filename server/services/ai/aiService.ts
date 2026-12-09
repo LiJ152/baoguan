@@ -11,6 +11,7 @@ import {
 import { TrainingLesson } from '../../../shared/types/training.js';
 import { runDeclarationAudit } from '../../../shared/rules/auditEngine.js';
 import { ParsedFileContent } from '../parser/fileParser.js';
+import { lookupTariffByHsCode, searchTariffCatalog } from '../../db/tariffCatalog.js';
 
 export interface AiHsSuggestion {
   hsCode: string;
@@ -131,7 +132,105 @@ function postProcessExtractedHeader(
       headerPatch.domesticCreditCode = creditMatch[1].toUpperCase();
     }
   }
+  // 陆运/铁路关键词识别纠偏：避免陆路口岸单据被 AI 惯性标成水路运输
+  if (rawText) {
+    const landHintRe =
+      /公路运输|公路口岸|陆运|中港车|跨境卡车|跨境货车|六联单|载货清单|\bCMR\b|\bTIR\b|BY\s*(?:TRUCK|ROAD)|TRUCKING|ROAD\s*FREIGHT|皇岗|文锦渡|莲塘|深圳湾|友谊关|凭祥|东兴|霍尔果斯|阿拉山口|巴克图|喀什|吐尔尕特|伊尔克什坦|满洲里|二连浩特|磨憨|瑞丽|粤Z|桂[A-Z]\d|新[A-Z]\d/i;
+    const railHintRe = /铁路运输|中欧班列|国际铁路联运|\bSMGS\b|BY\s*RAIL|RAILWAY/i;
+    const seaHintRe = /BILL\s+OF\s+LADING|OCEAN\s+FREIGHT|VESSEL\s*\/?\s*VOY|CONTAINER\s+NO|海运提单|船名航次|集装箱号/i;
+    const airHintRe = /AIR\s*WAYBILL|\bMAWB\b|\bHAWB\b|航空运单|航班号/i;
+
+    if (landHintRe.test(rawText) && (!headerPatch.transportMode || headerPatch.transportMode === '水路运输')) {
+      headerPatch.transportMode = '公路运输';
+    } else if (
+      railHintRe.test(rawText) &&
+      !seaHintRe.test(rawText) &&
+      !airHintRe.test(rawText) &&
+      (!headerPatch.transportMode || headerPatch.transportMode === '水路运输')
+    ) {
+      headerPatch.transportMode = '铁路运输';
+    }
+  }
   return headerPatch;
+}
+
+/**
+ * 2026 全量税则库兜底自动归类与退税率补全引擎：
+ * - 已有 8/10 位 HS 编码：反查官方税则补齐 10 位参考码、法定第一单位、税率及出口退税率；
+ * - 未返回 HS 编码或不足 8 位：按中文/英文品名及核心关键词智能检索 8,972 条全量税则库，自动回填参考编码与出口退税率。
+ */
+export function enrichExtractedItemsWithCatalog(
+  items: Partial<DeclarationItem>[]
+): Partial<DeclarationItem>[] {
+  if (!Array.isArray(items) || items.length === 0) return [];
+
+  return items.map((raw) => {
+    const item: Partial<DeclarationItem> = { ...raw };
+    const digits = String(item.hsCode || '').replace(/\D/g, '');
+
+    if (digits.length >= 8) {
+      const hit = lookupTariffByHsCode(digits);
+      if (hit) {
+        if (digits.length === 8) item.hsCode = hit.baseHsCode10;
+        if (!item.legalUnit1) item.legalUnit1 = hit.legalUnit1;
+        if (item.mfnDutyRate === undefined || item.mfnDutyRate === 0) item.mfnDutyRate = hit.mfnDutyRate;
+        if (item.vatRate === undefined || item.vatRate === 0) item.vatRate = hit.vatRate;
+        if (item.consumptionTaxRate === undefined && hit.consumptionTaxRate > 0) {
+          item.consumptionTaxRate = hit.consumptionTaxRate;
+        }
+        if (item.exportRebateRate === undefined && hit.exportRebateRate !== null) {
+          item.exportRebateRate = hit.exportRebateRate;
+        }
+      }
+      return item;
+    }
+
+    // 未命中 8 位编码时，构建由精到粗的候选品名检索词
+    const cnName = String(item.name || '').trim();
+    const enName = String(item.enName || '').trim();
+    const candidates: string[] = [];
+    if (cnName) {
+      candidates.push(cnName);
+      // 去掉括号与规格型号后缀
+      const stripped = cnName
+        .replace(/（[^）]*）|\([^)]*\)|【[^】]*】|\[[^\]]*\]/g, ' ')
+        .replace(/[A-Za-z0-9\-_/.]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (stripped && stripped !== cnName) candidates.push(stripped);
+      // 拆分后段核心名词（中文品名常把核心物名放在最后 2~4 字，例如「不锈钢精密法兰盘」→「法兰盘」「法兰」）
+      const tokens = stripped.split(/[\s、,，/]+/).filter((t) => t.length >= 2);
+      for (const tk of tokens) {
+        if (!candidates.includes(tk)) candidates.push(tk);
+        if (tk.length >= 4) {
+          const tail3 = tk.slice(-3);
+          const tail2 = tk.slice(-2);
+          if (!candidates.includes(tail3)) candidates.push(tail3);
+          if (!candidates.includes(tail2)) candidates.push(tail2);
+        }
+      }
+    }
+    if (enName) {
+      candidates.push(enName);
+    }
+
+    for (const q of candidates) {
+      if (!q || q.length < 2) continue;
+      const res = searchTariffCatalog({ q, pageSize: 1 });
+      const top = res.items[0];
+      if (top) {
+        item.hsCode = top.baseHsCode10;
+        item.legalUnit1 = item.legalUnit1 || top.legalUnit1;
+        item.mfnDutyRate = top.mfnDutyRate;
+        item.vatRate = top.vatRate;
+        if (top.consumptionTaxRate > 0) item.consumptionTaxRate = top.consumptionTaxRate;
+        if (top.exportRebateRate !== null) item.exportRebateRate = top.exportRebateRate;
+        item.aiConfidence = Math.min(Number(item.aiConfidence || 0.72), 0.75);
+        break;
+      }
+    }
+    return item;
+  });
 }
 
 function extractJsonBlock<T>(rawText: string): T {
@@ -416,7 +515,8 @@ export async function extractDocumentWithAi(
 2. 看不清或单据中未出现的字段请留空字符串 "" 或省略，严禁编造提单号、重量或金额。
 3. 币制统一转为 3 位标准代码（如 USD、EUR、JPY、CNY、HKD）。
 4. 成交方式统一转为 CIF / FOB / CFR / EXW / DDP / DAP / FCA。
-5. 若能推断 10 位中国海关 HS 编码请给出，并按「|」分隔拼装初步规范申报要素；对每个商品项给出 0~1 的 aiConfidence 置信度。
+5. 【重要】请务必根据每项商品的中文/英文品名、用途、材质尽力推断最匹配的 10 位中国海关 HS 编码（绝不要轻易留空），并按「|」分隔拼装初步规范申报要素；对每个商品项给出 0~1 的 aiConfidence 置信度。
+6. 若单据出现车牌号、六联单、载货清单、CMR、TIR、陆运、公路或皇岗/莲塘/友谊关/霍尔果斯/满洲里/磨憨等陆路口岸字样，transportMode 必须填 "公路运输"；出现中欧班列/铁路运单填 "铁路运输"；无法判断运输方式时留空 ""（不要瞎猜海运）。
 ${directionRules}
 
 返回 JSON 结构：
@@ -501,7 +601,7 @@ ${directionRules}
         ? 'billOfLading'
         : 'invoice';
 
-  const items = parsedJson.items || [];
+  const items = enrichExtractedItemsWithCatalog(parsedJson.items || []);
   const headerPatch = postProcessExtractedHeader(
     parsedJson.header,
     items,
@@ -593,7 +693,8 @@ export async function extractBundleWithAi(
    - 境内外企业名称、18位统一社会信用代码、合同号 → 综合全部单据补齐最完整版本。
 2. 严禁编造任何单据中未出现的数据；看不清或单据缺失的栏位留空 "" 或 0，并把需要人工补充确认的关键栏位名称列入 "missingToConfirm" 数组。
 3. 请分别提取每类单据各自写明的数字填入 "crossCheck"（invoice / packingList / billOfLading），如果发票与箱单/提单的件数、重量或金额打架，务必如实分别填入以便系统标红预警！
-4. items[].specModel 尽量按海关规范格式「品牌类型|出口享惠情况|其余要素」用半角「|」拼装。
+4. 【重要】请务必根据每项商品的中文/英文品名与用途尽力推断最匹配的 10 位中国海关 HS 编码（绝不要轻易留空）；items[].specModel 尽量按海关规范格式「品牌类型|出口享惠情况|其余要素」用半角「|」拼装。
+5. 若单据出现车牌号、六联单、载货清单、CMR、TIR、陆运、公路或陆路口岸名（如皇岗/莲塘/友谊关/霍尔果斯/满洲里/磨憨等），transportMode 必须填 "公路运输"；无法判断运输方式时留空 ""（绝不要默认写水路运输）。
 ${directionRules}
 
 返回 JSON 结构：
@@ -661,7 +762,7 @@ ${directionRules}
     crossCheck?: CrossCheckData;
   }>(rawText);
 
-  const items = parsedJson.items || [];
+  const items = enrichExtractedItemsWithCatalog(parsedJson.items || []);
   const headerPatch = postProcessExtractedHeader(
     parsedJson.header,
     items,

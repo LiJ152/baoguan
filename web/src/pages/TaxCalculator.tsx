@@ -6,10 +6,12 @@ import {
   DEFAULT_CURRENCY_RATES,
   Incoterm,
   INCOTERMS,
+  TRANSPORT_MODES,
 } from '@shared/types/index.js';
 import { calculateDeclarationTaxes } from '@shared/tax/taxCalculator.js';
 
 export const TaxCalculator: React.FC = () => {
+  const [transportMode, setTransportMode] = useState<string>('公路运输');
   const [incoterm, setIncoterm] = useState<Incoterm>('FOB');
   const [currency, setCurrency] = useState('USD');
   const [exchangeRate, setExchangeRate] = useState(DEFAULT_CURRENCY_RATES.USD);
@@ -39,7 +41,7 @@ export const TaxCalculator: React.FC = () => {
       domesticCreditCode: '',
       overseasConsignor: '',
       consumptionUnit: '',
-      transportMode: '水路运输',
+      transportMode,
       vesselName: '',
       blNo: '',
       tradeMode: '一般贸易',
@@ -98,7 +100,7 @@ export const TaxCalculator: React.FC = () => {
       createdAt: '',
       updatedAt: '',
     }),
-    [incoterm, currency, exchangeRate, goodsValue, freight, insurance, otherFee, qty, dutyRate, vatRate, cMode, cRate, cSpecific]
+    [transportMode, incoterm, currency, exchangeRate, goodsValue, freight, insurance, otherFee, qty, dutyRate, vatRate, cMode, cRate, cSpecific]
   );
 
   const result = useMemo(
@@ -124,6 +126,7 @@ export const TaxCalculator: React.FC = () => {
         </div>
         <button
           onClick={() => {
+            setTransportMode('公路运输');
             setIncoterm('FOB');
             setCurrency('USD');
             setExchangeRate(DEFAULT_CURRENCY_RATES.USD);
@@ -144,7 +147,27 @@ export const TaxCalculator: React.FC = () => {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* 左侧参数表单 */}
         <div className="lg:col-span-7 bg-white rounded-xl border border-slate-200 p-5 space-y-4">
-          <div className="grid grid-cols-2 gap-3.5 text-sm">
+          {(transportMode.includes('公路') || transportMode.includes('铁路')) && (
+            <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900">
+              <strong>陆运完税价格提醒：</strong>
+              公路/铁路进口运费仅计入「境外起运地 → 我国陆路口岸边境」的境外段运费，过关后的国内段拖车费不计入海关完税价格（需在运单/发票上拆分列明）。
+            </div>
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-sm">
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">运输方式</label>
+              <select
+                value={transportMode}
+                onChange={(e) => setTransportMode(e.target.value)}
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white"
+              >
+                {TRANSPORT_MODES.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </div>
             <div>
               <label className="block text-xs font-medium text-slate-600 mb-1">成交方式</label>
               <select
@@ -159,7 +182,7 @@ export const TaxCalculator: React.FC = () => {
                 ))}
               </select>
             </div>
-            <div>
+            <div className="sm:col-span-2">
               <label className="block text-xs font-medium text-slate-600 mb-1">结算币制 & 计征汇率</label>
               <div className="flex gap-2 min-w-0">
                 <select
@@ -207,7 +230,11 @@ export const TaxCalculator: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">国际运费 ({currency})</label>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                {transportMode.includes('公路') || transportMode.includes('铁路')
+                  ? `境外段运费 (${currency})`
+                  : `国际运费 (${currency})`}
+              </label>
               <input
                 type="number"
                 value={freight}

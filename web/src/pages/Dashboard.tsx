@@ -84,7 +84,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [q, setQ] = useState('');
 
   // 极速三单合一拖放建单状态
-  const [quickDirection, setQuickDirection] = useState<DeclarationDirection>('import');
+  const [quickDirection, setQuickDirection] = useState<DeclarationDirection>('export');
+  const [quickTransport, setQuickTransport] = useState<string>(() =>
+    loadMyDefaultCompany(currentUserId, settings).transportMode || '公路运输'
+  );
   const [quickDragOver, setQuickDragOver] = useState(false);
   const [quickRunning, setQuickRunning] = useState(false);
   const [quickStageText, setQuickStageText] = useState('');
@@ -113,6 +116,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
     const loaded = loadMyDefaultCompany(currentUserId, settings);
     setMyDefaults(loaded);
     setDraftDefaults(loaded);
+    setQuickTransport(loaded.transportMode || '公路运输');
     setHasPersonalSaved(hasSavedPersonalCompany(currentUserId));
   }, [currentUserId, settings]);
 
@@ -282,7 +286,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         ...(myDefaults.entryPort
           ? { entryPort: myDefaults.entryPort, declarePort: myDefaults.entryPort }
           : {}),
-        ...(myDefaults.transportMode ? { transportMode: myDefaults.transportMode } : {}),
+        transportMode: quickTransport || myDefaults.transportMode || '公路运输',
       });
       const extractRes =
         fileList.length === 1
@@ -513,38 +517,61 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 <Sparkles className="w-3.5 h-3.5" /> 一步直出照抄底稿
               </span>
               <span className="text-sm font-bold text-slate-900">
-                把一整套发票 + 箱单 + 提单拖进来，自动建单保存并打开单一窗口照抄底稿
+                把一整套发票 + 箱单 + 运单/六联单拖进来，自动补全 HS 编码与退税率，直出单一窗口 XML 与成套单证
               </span>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
               {settings?.localOcrAvailable || settings?.visionConfigured
-                ? '支持拍照图片、扫描 PDF、文字 PDF、Excel 多选一起上传（最多 6 份），自动识别各单据类型、互补合并防覆盖，只耗 1 次 AI 额度。'
-                : '支持多选文字 PDF / Excel 一次合并建单，自动联动汇率、HS 税率并落库保存。'}
+                ? '支持拍照图片、扫描 PDF、文字 PDF、Excel 多选一起上传（最多 6 份），自动按所选运输方式（默认陆运）建单并补全 10 位参考 HS 编码。'
+                : '支持多选文字 PDF / Excel 一次合并建单，自动联动汇率、2026 全量税则库 HS 编码与退税率并落库保存。'}
             </p>
           </div>
 
-          <div className="w-full sm:w-auto flex flex-wrap items-center gap-2.5">
+          <div className="w-full sm:w-auto flex flex-wrap items-center gap-2">
             <div className="inline-flex rounded-lg border border-slate-200 p-0.5 bg-white text-xs shrink-0">
               <button
                 type="button"
                 disabled={quickRunning}
-                onClick={() => setQuickDirection('import')}
-                className={`px-3 py-1.5 rounded-md font-semibold transition-colors ${
-                  quickDirection === 'import' ? 'bg-blue-600 text-white!' : 'text-slate-700 hover:bg-slate-100'
-                }`}
-              >
-                进口单
-              </button>
-              <button
-                type="button"
-                disabled={quickRunning}
                 onClick={() => setQuickDirection('export')}
-                className={`px-3 py-1.5 rounded-md font-semibold transition-colors ${
+                className={`px-2.5 py-1.5 rounded-md font-semibold transition-colors ${
                   quickDirection === 'export' ? 'bg-teal-600 text-white!' : 'text-slate-700 hover:bg-slate-100'
                 }`}
               >
                 出口单
               </button>
+              <button
+                type="button"
+                disabled={quickRunning}
+                onClick={() => setQuickDirection('import')}
+                className={`px-2.5 py-1.5 rounded-md font-semibold transition-colors ${
+                  quickDirection === 'import' ? 'bg-blue-600 text-white!' : 'text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                进口单
+              </button>
+            </div>
+            <div className="inline-flex rounded-lg border border-slate-200 p-0.5 bg-white text-xs shrink-0">
+              {(
+                [
+                  { value: '公路运输', label: '陆运' },
+                  { value: '水路运输', label: '海运' },
+                  { value: '航空运输', label: '空运' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  disabled={quickRunning}
+                  onClick={() => setQuickTransport(opt.value)}
+                  className={`px-2.5 py-1.5 rounded-md font-semibold transition-colors ${
+                    quickTransport === opt.value
+                      ? 'bg-[#0f294a] text-white!'
+                      : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
             <button
               type="button"

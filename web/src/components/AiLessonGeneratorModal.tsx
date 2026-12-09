@@ -11,13 +11,48 @@ interface AiLessonGeneratorModalProps {
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
-const PRESET_SCENARIOS: Array<{ label: string; prompt: string; direction: DeclarationDirection }> = [
-  { label: '汽配精密件进口', prompt: '从德国进口汽车涡轮增压器核心精密部件（FOB汉堡）', direction: 'import' },
-  { label: '消费电子出口欧美', prompt: '深圳出口无线降噪蓝牙耳机到美国洛杉矶（CIF）', direction: 'export' },
-  { label: '欧洲高档美妆进口', prompt: '从法国空运进口高档抗衰护肤面霜（涉及消费税和法检）', direction: 'import' },
-  { label: '东南亚生鲜空运', prompt: '从泰国空运进口鲜榴莲（空运主单+法检A+原产地证）', direction: 'import' },
-  { label: '纯棉针织服装出口', prompt: '宁波海运出口男士100%纯棉针织T恤衫到日本东京', direction: 'export' },
-  { label: '工业机器人伺服部件', prompt: '从日本进口工业机器人减速机与精密传感器（CFR上海）', direction: 'import' },
+const PRESET_SCENARIOS: Array<{
+  label: string;
+  prompt: string;
+  direction: DeclarationDirection;
+  transport: string;
+}> = [
+  {
+    label: '陆运出口电子配件（主力）',
+    prompt: '深圳经广西友谊关公路整车出口工业连接器与线束到越南北宁（FOB/EXW，含公路舱单与规范要素）',
+    direction: 'export',
+    transport: '公路运输',
+  },
+  {
+    label: '中港陆运进口机电备件（主力）',
+    prompt: '经深圳皇岗/莲塘口岸中港车公路进口精密伺服驱动器（六联单号、车牌号与境外段运费核对）',
+    direction: 'import',
+    transport: '公路运输',
+  },
+  {
+    label: '中亚陆运出口五金日用品',
+    prompt: '经新疆霍尔果斯口岸跨境卡车公路出口不锈钢五金工具到哈萨克斯坦阿拉木图（CMR 运单）',
+    direction: 'export',
+    transport: '公路运输',
+  },
+  {
+    label: '欧洲高档美妆空运进口',
+    prompt: '从法国空运进口高档抗衰护肤面霜（涉及消费税和法检）',
+    direction: 'import',
+    transport: '航空运输',
+  },
+  {
+    label: '消费电子海运出口欧美',
+    prompt: '深圳海运出口无线降噪蓝牙耳机到美国洛杉矶（CIF）',
+    direction: 'export',
+    transport: '水路运输',
+  },
+  {
+    label: '汽配精密件海运进口',
+    prompt: '从德国海运进口汽车涡轮增压器核心精密部件（FOB汉堡）',
+    direction: 'import',
+    transport: '水路运输',
+  },
 ];
 
 export const AiLessonGeneratorModal: React.FC<AiLessonGeneratorModalProps> = ({
@@ -27,7 +62,8 @@ export const AiLessonGeneratorModal: React.FC<AiLessonGeneratorModalProps> = ({
   onNotify,
 }) => {
   const [industryPrompt, setIndustryPrompt] = useState(PRESET_SCENARIOS[0].prompt);
-  const [direction, setDirection] = useState<DeclarationDirection>('import');
+  const [direction, setDirection] = useState<DeclarationDirection>('export');
+  const [transportMode, setTransportMode] = useState<string>('公路运输');
   const [difficulty, setDifficulty] = useState<1 | 2 | 3>(2);
   const [loading, setLoading] = useState(false);
 
@@ -49,8 +85,11 @@ export const AiLessonGeneratorModal: React.FC<AiLessonGeneratorModalProps> = ({
     }
     setLoading(true);
     try {
+      const finalPrompt = industryPrompt.includes(transportMode)
+        ? industryPrompt.trim()
+        : `【运输方式：${transportMode}】${industryPrompt.trim()}`;
       const res = await api.generateAiLesson({
-        industryPrompt: industryPrompt.trim(),
+        industryPrompt: finalPrompt,
         direction,
         difficulty,
       });
@@ -99,6 +138,7 @@ export const AiLessonGeneratorModal: React.FC<AiLessonGeneratorModalProps> = ({
                   onClick={() => {
                     setIndustryPrompt(sc.prompt);
                     setDirection(sc.direction);
+                    setTransportMode(sc.transport);
                   }}
                   className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-blue-50 text-slate-800 hover:text-blue-800 border border-slate-200 text-xs font-semibold transition-colors"
                 >
@@ -115,9 +155,36 @@ export const AiLessonGeneratorModal: React.FC<AiLessonGeneratorModalProps> = ({
             />
           </div>
 
+          <div className="space-y-1.5">
+            <label className="block text-xs font-bold text-slate-800">2. 运输方式（默认公路陆运）</label>
+            <div className="grid grid-cols-4 gap-2">
+              {(
+                [
+                  { value: '公路运输', label: '公路陆运' },
+                  { value: '铁路运输', label: '铁路运输' },
+                  { value: '水路运输', label: '海运水路' },
+                  { value: '航空运输', label: '航空空运' },
+                ] as const
+              ).map((m) => (
+                <button
+                  key={m.value}
+                  type="button"
+                  onClick={() => setTransportMode(m.value)}
+                  className={`py-2 rounded-xl text-xs font-bold border transition-colors ${
+                    transportMode === m.value
+                      ? 'bg-[#0f294a] text-white! border-[#0f294a]'
+                      : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-slate-800">2. 业务方向</label>
+              <label className="block text-xs font-bold text-slate-800">3. 业务方向</label>
               <div className="grid grid-cols-2 gap-2">
                 {(
                   [
@@ -142,7 +209,7 @@ export const AiLessonGeneratorModal: React.FC<AiLessonGeneratorModalProps> = ({
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-slate-800">3. 实训难度</label>
+              <label className="block text-xs font-bold text-slate-800">4. 实训难度</label>
               <div className="grid grid-cols-3 gap-2">
                 {(
                   [

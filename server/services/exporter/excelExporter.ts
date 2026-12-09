@@ -4,20 +4,33 @@ import { runDeclarationAudit } from '../../../shared/rules/auditEngine.js';
 import { calculateDeclarationTaxes } from '../../../shared/tax/taxCalculator.js';
 
 /**
- * 生成《单一窗口标准导入模板 & 审单核对报告》Excel Buffer
+ * 生成《成套口岸报关单证包 & 单一窗口导入模板》5 合 1 Excel Buffer：
+ * 1. 报关单表头（适配陆运/铁路/海运/空运字段说明）
+ * 2. 商品明细（单一窗口导入，含出口退税率与预计出口退税额）
+ * 3. 商业发票 (Commercial Invoice) — 可直接打印或发给陆路口岸报关行
+ * 4. 装箱单 (Packing List) — 可直接打印或发给车队/口岸报关行
+ * 5. 审单与税费核对报告（出口模式附退税开票核对要点）
  */
 export async function exportDeclarationExcel(declaration: Declaration): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
-  wb.creator = '通关助手 - 海关报关员 AI 辅助工具';
+  wb.creator = '通关学院 - 陆运与全场景海关报关实操平台';
   wb.created = new Date();
 
   const audit = runDeclarationAudit(declaration);
   const tax = calculateDeclarationTaxes(declaration, { autoEstimateInsurance: true });
+  const isExport = declaration.direction === 'export';
+  const isRoad = (declaration.transportMode || '').includes('公路');
+  const isRail = (declaration.transportMode || '').includes('铁路');
 
   const headerFill: ExcelJS.Fill = {
     type: 'pattern',
     pattern: 'solid',
     fgColor: { argb: 'FF1E3A5F' },
+  };
+  const subHeaderFill: ExcelJS.Fill = {
+    type: 'pattern',
+    pattern: 'solid',
+    fgColor: { argb: 'FFF1F5F9' },
   };
   const headerFont: Partial<ExcelJS.Font> = {
     bold: true,
@@ -30,45 +43,63 @@ export async function exportDeclarationExcel(declaration: Declaration): Promise<
   // ========================================================
   const wsHeader = wb.addWorksheet('报关单表头');
   wsHeader.columns = [
-    { header: '单一窗口字段名', key: 'field', width: 24 },
-    { header: '申报内容', key: 'value', width: 42 },
-    { header: '字段说明', key: 'note', width: 32 },
+    { header: '单一窗口字段名', key: 'field', width: 26 },
+    { header: '申报内容', key: 'value', width: 44 },
+    { header: '字段说明', key: 'note', width: 34 },
   ];
   wsHeader.getRow(1).eachCell((c) => {
     c.fill = headerFill;
     c.font = headerFont;
   });
 
-  const dirLabel = declaration.direction === 'import' ? '进口货物报关单' : '出口货物报关单';
+  const dirLabel = isExport ? '出口货物报关单' : '进口货物报关单';
   const headerRows: Array<[string, string | number, string]> = [
     ['业务类型', dirLabel, '进口 / 出口'],
     ['内部业务编号', declaration.internalNo, '报关行内部归档号'],
-    ['进/出境关别', declaration.entryPort, ''],
+    [isExport ? '出境关别' : '进境关别', declaration.entryPort, isRoad ? '如皇岗/莲塘/友谊关/霍尔果斯等陆路口岸' : ''],
     ['申报地海关', declaration.declarePort, ''],
-    ['进/出口日期', declaration.importExportDate, 'YYYY-MM-DD'],
+    [isExport ? '出口日期' : '进口日期', declaration.importExportDate, isRoad ? '预计过卡/发车日期 (YYYY-MM-DD)' : 'YYYY-MM-DD'],
     ['申报日期', declaration.declareDate, 'YYYY-MM-DD'],
-    ['境内收发货人', declaration.domesticConsignee, `信用代码: ${declaration.domesticCreditCode || '-'}`],
-    ['境外收发货人', declaration.overseasConsignor, ''],
-    ['消费使用/生产销售单位', declaration.consumptionUnit, ''],
-    ['运输方式', declaration.transportMode, ''],
-    ['运输工具名称及航次', declaration.vesselName, ''],
-    ['提运单号', declaration.blNo, '须与舱单完全一致'],
-    ['监管方式', declaration.tradeMode, ''],
+    [isExport ? '境内发货人' : '境内收货人', declaration.domesticConsignee, `信用代码: ${declaration.domesticCreditCode || '-'}`],
+    [isExport ? '境外收货人' : '境外发货人', declaration.overseasConsignor, ''],
+    [isExport ? '生产销售单位' : '消费使用单位', declaration.consumptionUnit, isExport ? '退税主体须与开票工厂/外贸公司核对一致' : ''],
+    ['运输方式', declaration.transportMode, '公路运输=4 / 铁路=3 / 水路=2 / 航空=5'],
+    [
+      isRoad ? '车牌号 / 跨境车次' : isRail ? '班列车次 / 车皮号' : '运输工具名称及航次',
+      declaration.vesselName,
+      isRoad ? '须与电子公路舱单绑定的车牌号完全一致' : '',
+    ],
+    [
+      isRoad ? '公路舱单 / 载货清单号 / CMR' : isRail ? '国际铁路运单号' : '提运单号',
+      declaration.blNo,
+      isRoad ? '中港六联单号、公路电子舱单号或 CMR 运单号' : '须与舱单完全一致',
+    ],
+    ['监管方式', declaration.tradeMode, '一般贸易0110 / 边境小额0139 / 市场采购1039 / 9710 等'],
     ['征免性质', declaration.levyNature, ''],
     ['合同协议号', declaration.contractNo, ''],
     ['贸易国(地区)', declaration.tradeCountry, ''],
-    [declaration.direction === 'import' ? '启运国(地区)' : '运抵国(地区)', declaration.originOrDestCountry, ''],
-    [declaration.direction === 'import' ? '经停港/装货港' : '指运港', declaration.portOfLoadingOrDest, ''],
+    [isExport ? '运抵国(地区)' : '启运国(地区)', declaration.originOrDestCountry, ''],
+    [
+      isExport
+        ? isRoad
+          ? '境外目的地 / 口岸'
+          : '指运港'
+        : isRoad
+          ? '境外起运口岸'
+          : '经停港/装货港',
+      declaration.portOfLoadingOrDest,
+      '',
+    ],
     ['成交方式', declaration.incoterm, ''],
     ['币制', declaration.currency, `核算汇率: ${declaration.exchangeRate}`],
     ['件数', declaration.packages, ''],
     ['包装种类', declaration.packageType, ''],
-    ['毛重(千克)', declaration.grossWeight, ''],
-    ['净重(千克)', declaration.netWeight, ''],
+    ['毛重(千克)', declaration.grossWeight, '须与实际过磅及舱单一致'],
+    ['净重(千克)', declaration.netWeight, '须等于商品明细净重之和'],
     ['运费', `${declaration.freight} (${declaration.freightCurrency}, 标记:${declaration.freightMark})`, '标记:1率/2单价/3总价'],
     ['保费', `${declaration.insurance} (${declaration.insuranceCurrency}, 标记:${declaration.insuranceMark})`, '标记:1率/2单价/3总价'],
     ['杂费', `${declaration.otherFee} (${declaration.otherFeeCurrency}, 标记:${declaration.otherFeeMark})`, ''],
-    ['集装箱号', declaration.containerNo, ''],
+    [isRoad ? '挂车号 / 厢号（如有）' : '集装箱号', declaration.containerNo, isRoad ? '普通厢式货车/零担可留空' : ''],
     ['标记唛码及备注', declaration.marksAndRemarks, ''],
     ['特殊关系确认', declaration.specialRelationshipConfirm ? '是' : '否', ''],
     ['价格影响确认', declaration.priceImpactConfirm ? '是' : '否', ''],
@@ -80,7 +111,7 @@ export async function exportDeclarationExcel(declaration: Declaration): Promise<
   });
 
   // ========================================================
-  // Sheet 2: 商品明细（单一窗口批量导入模板格式）
+  // Sheet 2: 商品明细（单一窗口批量导入模板格式，含出口退税）
   // ========================================================
   const wsItems = wb.addWorksheet('商品明细（单一窗口导入）');
   wsItems.columns = [
@@ -102,13 +133,28 @@ export async function exportDeclarationExcel(declaration: Declaration): Promise<
     { header: '最终目的国(地区)', key: 'destinationCountry', width: 16 },
     { header: '征免方式', key: 'dutyMode', width: 14 },
     { header: '监管条件', key: 'regulatoryConditions', width: 12 },
+    { header: '出口退税率(%)', key: 'exportRebateRate', width: 14 },
+    { header: '预计出口退税额(CNY)', key: 'estimatedRebateCny', width: 20 },
   ];
   wsItems.getRow(1).eachCell((c) => {
     c.fill = headerFill;
     c.font = headerFont;
   });
 
+  const fxRate = Number(declaration.exchangeRate || 7.2);
+  let totalExportRebateCny = 0;
+  let totalGoodsForeign = 0;
+
   for (const item of declaration.items) {
+    const itemTotal = Number(item.totalPrice || 0);
+    totalGoodsForeign += itemTotal;
+    const rebateRate = typeof item.exportRebateRate === 'number' ? item.exportRebateRate : null;
+    const estRebateCny =
+      isExport && rebateRate !== null && rebateRate > 0
+        ? Number(((itemTotal * fxRate * rebateRate) / 100).toFixed(2))
+        : 0;
+    totalExportRebateCny += estRebateCny;
+
     wsItems.addRow({
       itemNo: item.itemNo,
       hsCode: item.hsCode,
@@ -128,16 +174,169 @@ export async function exportDeclarationExcel(declaration: Declaration): Promise<
       destinationCountry: item.destinationCountry,
       dutyMode: item.dutyMode || '照章征税',
       regulatoryConditions: item.regulatoryConditions || '',
+      exportRebateRate: rebateRate !== null ? rebateRate : '-',
+      estimatedRebateCny: isExport && rebateRate !== null ? estRebateCny : '-',
     });
   }
 
   // ========================================================
-  // Sheet 3: 审单与税费测算报告
+  // Sheet 3: 商业发票 (Commercial Invoice) — 可直接发口岸报关行/客户
+  // ========================================================
+  const wsInvoice = wb.addWorksheet('商业发票 (Invoice)');
+  wsInvoice.columns = [
+    { key: 'col1', width: 10 },
+    { key: 'col2', width: 28 },
+    { key: 'col3', width: 34 },
+    { key: 'col4', width: 14 },
+    { key: 'col5', width: 14 },
+    { key: 'col6', width: 16 },
+    { key: 'col7', width: 18 },
+  ];
+  wsInvoice.mergeCells('A1:G1');
+  const invTitle = wsInvoice.getCell('A1');
+  invTitle.value = 'COMMERCIAL INVOICE / 商业发票';
+  invTitle.font = { bold: true, size: 15, color: { argb: 'FF1E3A5F' } };
+  invTitle.alignment = { horizontal: 'center', vertical: 'middle' };
+  wsInvoice.getRow(1).height = 28;
+
+  const sellerName = isExport ? declaration.domesticConsignee : declaration.overseasConsignor;
+  const buyerName = isExport ? declaration.overseasConsignor : declaration.domesticConsignee;
+
+  wsInvoice.addRow(['卖方 Seller:', sellerName || '-', '', '', '发票/合同号 Invoice/Contract No.:', declaration.contractNo || declaration.internalNo || '-', '']);
+  wsInvoice.addRow(['买方 Buyer:', buyerName || '-', '', '', '日期 Date:', declaration.declareDate || '-', '']);
+  wsInvoice.addRow(['运输方式 Transport:', declaration.transportMode || '-', '', '', '成交方式 Trade Term:', `${declaration.incoterm} (${declaration.currency})`, '']);
+  wsInvoice.addRow([
+    isRoad ? '口岸 / 车牌:' : '起运/目的港:',
+    `${declaration.entryPort || '-'} → ${declaration.portOfLoadingOrDest || declaration.originOrDestCountry || '-'}`,
+    '',
+    '',
+    isRoad ? '公路舱单/运单号:' : '提运单号 B/L No.:',
+    declaration.blNo || '-',
+    '',
+  ]);
+  wsInvoice.addRow([]);
+
+  const invHeaderRow = wsInvoice.addRow([
+    '项号 No.',
+    '商品名称 Description',
+    'HS 编码 & 规格型号 Spec',
+    '数量 Qty',
+    '单位 Unit',
+    `单价 Unit Price (${declaration.currency})`,
+    `总价 Amount (${declaration.currency})`,
+  ]);
+  invHeaderRow.eachCell((c) => {
+    c.fill = headerFill;
+    c.font = headerFont;
+  });
+
+  for (const item of declaration.items) {
+    wsInvoice.addRow([
+      item.itemNo,
+      item.enName ? `${item.name} / ${item.enName}` : item.name,
+      `${item.hsCode || '待核'} | ${item.specModel || '-'}`,
+      item.qty,
+      item.unit,
+      Number(item.unitPrice || 0),
+      Number(item.totalPrice || 0),
+    ]);
+  }
+
+  const invTotalRow = wsInvoice.addRow([
+    'TOTAL',
+    `共 ${declaration.items.length} 项商品`,
+    `件数: ${declaration.packages} (${declaration.packageType})`,
+    declaration.items.reduce((s, i) => s + Number(i.qty || 0), 0),
+    '',
+    '合计总额:',
+    `${declaration.currency} ${totalGoodsForeign.toFixed(2)}`,
+  ]);
+  invTotalRow.eachCell((c) => {
+    c.fill = subHeaderFill;
+    c.font = { bold: true };
+  });
+
+  // ========================================================
+  // Sheet 4: 装箱单 (Packing List) — 可直接发车队/口岸报关行
+  // ========================================================
+  const wsPacking = wb.addWorksheet('装箱单 (Packing List)');
+  wsPacking.columns = [
+    { key: 'col1', width: 10 },
+    { key: 'col2', width: 28 },
+    { key: 'col3', width: 20 },
+    { key: 'col4', width: 14 },
+    { key: 'col5', width: 12 },
+    { key: 'col6', width: 16 },
+    { key: 'col7', width: 16 },
+  ];
+  wsPacking.mergeCells('A1:G1');
+  const plTitle = wsPacking.getCell('A1');
+  plTitle.value = 'PACKING LIST / 装箱单';
+  plTitle.font = { bold: true, size: 15, color: { argb: 'FF1E3A5F' } };
+  plTitle.alignment = { horizontal: 'center', vertical: 'middle' };
+  wsPacking.getRow(1).height = 28;
+
+  wsPacking.addRow(['发货人 Shipper:', sellerName || '-', '', '', '合同/单号 Ref No.:', declaration.contractNo || declaration.internalNo || '-', '']);
+  wsPacking.addRow(['收货人 Consignee:', buyerName || '-', '', '', '日期 Date:', declaration.declareDate || '-', '']);
+  wsPacking.addRow(['总件数 Total Pkgs:', `${declaration.packages} (${declaration.packageType})`, '', '', '总毛重 G.W. (KG):', declaration.grossWeight, '']);
+  wsPacking.addRow([
+    isRoad ? '车牌/车次 Truck No.:' : '船名航次 / 航班:',
+    declaration.vesselName || '-',
+    '',
+    '',
+    '总净重 N.W. (KG):',
+    declaration.netWeight,
+    '',
+  ]);
+  wsPacking.addRow([]);
+
+  const plHeaderRow = wsPacking.addRow([
+    '项号 No.',
+    '商品名称 Description',
+    'HS 编码',
+    '数量 Qty',
+    '单位 Unit',
+    '分项净重 N.W.(KG)',
+    '包装与唛头 Marks',
+  ]);
+  plHeaderRow.eachCell((c) => {
+    c.fill = headerFill;
+    c.font = headerFont;
+  });
+
+  for (const item of declaration.items) {
+    wsPacking.addRow([
+      item.itemNo,
+      item.enName ? `${item.name} / ${item.enName}` : item.name,
+      item.hsCode || '待核',
+      item.qty,
+      item.unit,
+      Number(item.netWeight || 0),
+      declaration.marksAndRemarks || 'N/M',
+    ]);
+  }
+
+  const plTotalRow = wsPacking.addRow([
+    'TOTAL',
+    `总包装：${declaration.packages} ${declaration.packageType}`,
+    '',
+    declaration.items.reduce((s, i) => s + Number(i.qty || 0), 0),
+    '',
+    `总净重 ${declaration.netWeight} KG`,
+    `总毛重 ${declaration.grossWeight} KG`,
+  ]);
+  plTotalRow.eachCell((c) => {
+    c.fill = subHeaderFill;
+    c.font = { bold: true };
+  });
+
+  // ========================================================
+  // Sheet 5: 审单与税费测算报告（兼容旧工作表名，出口附加退税核对）
   // ========================================================
   const wsAudit = wb.addWorksheet('审单与税费核对报告');
   wsAudit.columns = [
-    { header: '严重级别 / 项目', key: 'col1', width: 18 },
-    { header: '类别 / 数值', key: 'col2', width: 20 },
+    { header: '严重级别 / 项目', key: 'col1', width: 20 },
+    { header: '类别 / 数值', key: 'col2', width: 22 },
     { header: '问题标题 / 明细', key: 'col3', width: 34 },
     { header: '具体说明与修复建议', key: 'col4', width: 64 },
   ];
@@ -166,12 +365,28 @@ export async function exportDeclarationExcel(declaration: Declaration): Promise<
   }
 
   wsAudit.addRow({});
-  wsAudit.addRow({
-    col1: '税费测算汇总',
-    col2: `汇率 ${tax.exchangeRate}`,
-    col3: `总完税价格：¥${tax.totalDutiableValueCny.toFixed(2)}`,
-    col4: `关税 ¥${tax.totalDuty.toFixed(2)} | 消费税 ¥${tax.totalConsumptionTax.toFixed(2)} | 增值税 ¥${tax.totalVat.toFixed(2)} | 税费合计 ¥${tax.totalTax.toFixed(2)} (综合税负 ${tax.comprehensiveTaxRate}%)`,
-  });
+  if (isExport) {
+    const fobCny = totalGoodsForeign * fxRate;
+    wsAudit.addRow({
+      col1: '出口货值与退税测算',
+      col2: `汇率 ${fxRate}`,
+      col3: `出口申报货值：¥${fobCny.toFixed(2)}`,
+      col4: `预计出口退税额参考：¥${totalExportRebateCny.toFixed(2)}（按 2026 税则参考退税率估算，实际以税务退税文库与工厂进项发票为准）`,
+    });
+    wsAudit.addRow({
+      col1: '退税开票核对要点',
+      col2: '出口必查',
+      col3: '报关单 × 增值税专票三一致',
+      col4: '请核对：① 报关单商品名称/规格与工厂增值税专用发票品名一致；② 成交/法定计量单位与发票单位一致或有清晰换算；③ 出口结关后 90 天内留存收汇水单、公路运单/舱单与提单底单备查。',
+    });
+  } else {
+    wsAudit.addRow({
+      col1: '税费测算汇总',
+      col2: `汇率 ${tax.exchangeRate}`,
+      col3: `总完税价格：¥${tax.totalDutiableValueCny.toFixed(2)}`,
+      col4: `关税 ¥${tax.totalDuty.toFixed(2)} | 消费税 ¥${tax.totalConsumptionTax.toFixed(2)} | 增值税 ¥${tax.totalVat.toFixed(2)} | 税费合计 ¥${tax.totalTax.toFixed(2)} (综合税负 ${tax.comprehensiveTaxRate}%)`,
+    });
+  }
 
   const arrayBuffer = await wb.xlsx.writeBuffer();
   return Buffer.from(arrayBuffer);

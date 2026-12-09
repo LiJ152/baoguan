@@ -19,14 +19,16 @@ describe('4 大缺失拼图功能核心单测', () => {
     }
   });
 
-  it('外贸单证英文词典至少含 50 条高频词且结构完整', () => {
-    expect(TRADE_DOC_GLOSSARY.length).toBeGreaterThanOrEqual(50);
+  it('外贸单证英文词典至少含 60 条高频词（含陆运六联单/CMR/H986）且结构完整', () => {
+    expect(TRADE_DOC_GLOSSARY.length).toBeGreaterThanOrEqual(60);
     expect(TRADE_DOC_GLOSSARY.some((g) => g.abbr?.includes('IPPC'))).toBe(true);
     expect(TRADE_DOC_GLOSSARY.some((g) => g.abbr?.includes('RCEP'))).toBe(true);
+    expect(TRADE_DOC_GLOSSARY.some((g) => g.abbr?.includes('CMR'))).toBe(true);
+    expect(TRADE_DOC_GLOSSARY.some((g) => g.abbr?.includes('H986'))).toBe(true);
   });
 
-  it('口岸突发应急演练包含 10 个场景且每题均有唯一最佳选项和沟通话术', () => {
-    expect(CRISIS_SCENARIOS.length).toBe(10);
+  it('口岸突发应急演练包含 12 个场景（含陆运高频/高危）且每题均有唯一最佳选项和沟通话术', () => {
+    expect(CRISIS_SCENARIOS.length).toBe(12);
     for (const sc of CRISIS_SCENARIOS) {
       const bestCount = sc.options.filter((o) => o.isBest).length;
       expect(bestCount).toBe(1);
