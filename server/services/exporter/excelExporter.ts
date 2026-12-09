@@ -391,3 +391,293 @@ export async function exportDeclarationExcel(declaration: Declaration): Promise<
   const arrayBuffer = await wb.xlsx.writeBuffer();
   return Buffer.from(arrayBuffer);
 }
+
+/**
+ * 熟手出口专享：生成《工厂增值税专用发票开票通知单（出口退税核对）》Excel。
+ * 直接发给工厂会计，避免品名、单位或数量与出口报关单不一致导致退税卡死。
+ */
+export async function exportFactoryInvoiceNoticeExcel(declaration: Declaration): Promise<Buffer> {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = '通关助手 - 熟手陆运单证工作台';
+  wb.created = new Date();
+
+  const ws = wb.addWorksheet('工厂开票通知单（退税核对）');
+  const headerFill: ExcelJS.Fill = {
+    type: 'pattern',
+    pattern: 'solid',
+    fgColor: { argb: 'FF0F294A' },
+  };
+  const headerFont: Partial<ExcelJS.Font> = { bold: true, color: { argb: 'FFFFFFFF' }, size: 11 };
+
+  ws.columns = [
+    { key: 'c1', width: 8 },
+    { key: 'c2', width: 26 },
+    { key: 'c3', width: 16 },
+    { key: 'c4', width: 34 },
+    { key: 'c5', width: 14 },
+    { key: 'c6', width: 12 },
+    { key: 'c7', width: 16 },
+    { key: 'c8', width: 16 },
+    { key: 'c9', width: 14 },
+    { key: 'c10', width: 18 },
+  ];
+
+  ws.mergeCells('A1:J1');
+  const titleCell = ws.getCell('A1');
+  titleCell.value = '出口退税 · 工厂增值税专用发票开票通知单';
+  titleCell.font = { bold: true, size: 15, color: { argb: 'FF0F294A' } };
+  titleCell.alignment = { horizontal: 'center', vertical: 'middle' };
+  ws.getRow(1).height = 28;
+
+  ws.addRow([
+    '购货单位(出口方):',
+    declaration.domesticConsignee || '-',
+    '',
+    `纳税人识别号/信用代码: ${declaration.domesticCreditCode || '-'}`,
+    '',
+    '',
+    '内部业务号:',
+    declaration.internalNo || '-',
+    '申报日期:',
+    declaration.declareDate || '-',
+  ]);
+  ws.addRow([
+    '出境口岸/运输:',
+    `${declaration.entryPort || '-'} (${declaration.transportMode || '公路运输'})`,
+    '',
+    `合同/发票号: ${declaration.contractNo || '-'}`,
+    '',
+    '',
+    '币制与参考汇率:',
+    `${declaration.currency} (${declaration.exchangeRate || 7.2})`,
+    '运抵国:',
+    declaration.originOrDestCountry || '-',
+  ]);
+  ws.addRow([]);
+
+  const headRow = ws.addRow([
+    '项号',
+    '报关中文品名（开票须一致）',
+    'HS 编码',
+    '报关规格型号参考',
+    '报关数量',
+    '开票建议单位',
+    '法定第一数量/单位',
+    `报关总价 (${declaration.currency})`,
+    '参考退税率(%)',
+    '预计退税额(CNY)',
+  ]);
+  headRow.eachCell((c) => {
+    c.fill = headerFill;
+    c.font = headerFont;
+  });
+
+  const fx = Number(declaration.exchangeRate || 7.2);
+  let sumForeign = 0;
+  let sumRebate = 0;
+
+  for (const item of declaration.items || []) {
+    const amt = Number(item.totalPrice || 0);
+    sumForeign += amt;
+    const rebate = typeof item.exportRebateRate === 'number' ? item.exportRebateRate : null;
+    const estRebate = rebate !== null && rebate > 0 ? Number(((amt * fx * rebate) / 100).toFixed(2)) : 0;
+    sumRebate += estRebate;
+    ws.addRow([
+      item.itemNo,
+      item.name,
+      item.hsCode || '待核',
+      item.specModel || '-',
+      item.qty,
+      item.unit,
+      `${item.legalQty1} ${item.legalUnit1}`,
+      amt,
+      rebate !== null ? rebate : '-',
+      rebate !== null ? estRebate : '-',
+    ]);
+  }
+
+  const totalRow = ws.addRow([
+    '合计',
+    `共 ${(declaration.items || []).length} 项商品`,
+    '',
+    `总件数 ${declaration.packages} / 毛重 ${declaration.grossWeight} KG / 净重 ${declaration.netWeight} KG`,
+    '',
+    '',
+    '外币合计:',
+    Number(sumForeign.toFixed(2)),
+    '预计退税合计:',
+    Number(sumRebate.toFixed(2)),
+  ]);
+  totalRow.eachCell((c) => {
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
+    c.font = { bold: true };
+  });
+
+  ws.addRow([]);
+  ws.addRow(['财务开票 4 条防退税卡死红线：']);
+  ws.addRow(['1. 增值税专用发票「货物或应税劳务名称」必须与上表【报关中文品名】保持一致，切勿随意简写或换用俗称；']);
+  ws.addRow(['2. 发票「计量单位」须与上表【开票建议单位】或【法定第一单位】一致（若工厂按不同单位开票，请提前核算准确换算比例）；']);
+  ws.addRow(['3. 发票「数量」原则上不得超过对应报关单出口数量，多批次拼开时务必注明对应合同号/内部编号；']);
+  ws.addRow(['4. 留存与本票对应的公路电子舱单/六联单/CMR 运单、装箱单及收汇水单，以备税务局出口退税单证备案核查。']);
+
+  const buf = await wb.xlsx.writeBuffer();
+  return Buffer.from(buf);
+}
+
+const STATUS_CN: Record<string, string> = {
+  draft: '草稿制单',
+  auditing: '审单核对中',
+  ready: '可申报',
+  submitted: '已发单一窗口',
+  cleared: '已放行归档',
+};
+
+/**
+ * 熟手月度台账对账汇总表 Excel：一键按月份导出全量报关明细与客户汇总，10 秒搞定月底对账。
+ */
+export async function exportMonthlyLedgerExcel(
+  declarations: Declaration[],
+  monthLabel: string
+): Promise<Buffer> {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = '通关助手 - 月度报关对账汇总';
+  wb.created = new Date();
+
+  const headerFill: ExcelJS.Fill = {
+    type: 'pattern',
+    pattern: 'solid',
+    fgColor: { argb: 'FF0F294A' },
+  };
+  const headerFont: Partial<ExcelJS.Font> = { bold: true, color: { argb: 'FFFFFFFF' }, size: 11 };
+
+  // Sheet 1: 逐票报关业务台账明细
+  const ws = wb.addWorksheet('月度报关业务明细');
+  ws.columns = [
+    { header: '内部业务编号', key: 'internalNo', width: 18 },
+    { header: '申报日期', key: 'declareDate', width: 13 },
+    { header: '业务方向', key: 'direction', width: 10 },
+    { header: '状态', key: 'status', width: 14 },
+    { header: '运输方式', key: 'transportMode', width: 12 },
+    { header: '进出境口岸', key: 'entryPort', width: 18 },
+    { header: '车牌/船名航次', key: 'vesselName', width: 18 },
+    { header: '公路舱单/提运单号', key: 'blNo', width: 20 },
+    { header: '境内收发货人', key: 'domestic', width: 26 },
+    { header: '境外收发货人(客户)', key: 'overseas', width: 26 },
+    { header: '主要品名(项数)', key: 'mainItem', width: 26 },
+    { header: '件数', key: 'packages', width: 8 },
+    { header: '毛重(KG)', key: 'grossWeight', width: 11 },
+    { header: '净重(KG)', key: 'netWeight', width: 11 },
+    { header: '成交/币制', key: 'termCurr', width: 12 },
+    { header: '申报外币总额', key: 'foreignTotal', width: 15 },
+    { header: '折合人民币(CNY)', key: 'cnyTotal', width: 16 },
+    { header: '预计出口退税(CNY)', key: 'rebateCny', width: 17 },
+  ];
+  ws.getRow(1).eachCell((c) => {
+    c.fill = headerFill;
+    c.font = headerFont;
+  });
+
+  const customerAgg = new Map<
+    string,
+    { customer: string; count: number; exportCount: number; importCount: number; cnyTotal: number; rebateCny: number }
+  >();
+
+  let totalCnyAll = 0;
+  let totalRebateAll = 0;
+
+  for (const dec of declarations) {
+    const fx = Number(dec.exchangeRate || 7.2);
+    const foreignTotal = Number(
+      (dec.items || []).reduce((s, i) => s + Number(i.totalPrice || 0), 0).toFixed(2)
+    );
+    const cnyTotal = Number((foreignTotal * fx).toFixed(2));
+    const rebateCny =
+      dec.direction === 'export'
+        ? Number(
+            (dec.items || [])
+              .reduce((s, i) => {
+                const r = typeof i.exportRebateRate === 'number' ? i.exportRebateRate : 0;
+                return s + (Number(i.totalPrice || 0) * fx * r) / 100;
+              }, 0)
+              .toFixed(2)
+          )
+        : 0;
+
+    totalCnyAll += cnyTotal;
+    totalRebateAll += rebateCny;
+
+    const firstItemName = dec.items?.[0]?.name || '未录商品';
+    const itemCount = (dec.items || []).length;
+
+    ws.addRow({
+      internalNo: dec.internalNo,
+      declareDate: dec.declareDate || (dec.createdAt || '').slice(0, 10),
+      direction: dec.direction === 'export' ? '出口' : '进口',
+      status: STATUS_CN[dec.status] || dec.status,
+      transportMode: dec.transportMode || '-',
+      entryPort: dec.entryPort || '-',
+      vesselName: dec.vesselName || '-',
+      blNo: dec.blNo || '-',
+      domestic: dec.domesticConsignee || '-',
+      overseas: dec.overseasConsignor || '-',
+      mainItem: itemCount > 1 ? `${firstItemName} 等${itemCount}项` : firstItemName,
+      packages: dec.packages || 0,
+      grossWeight: dec.grossWeight || 0,
+      netWeight: dec.netWeight || 0,
+      termCurr: `${dec.incoterm} ${dec.currency}`,
+      foreignTotal,
+      cnyTotal,
+      rebateCny: dec.direction === 'export' ? rebateCny : '-',
+    });
+
+    const custKey = (dec.overseasConsignor || '未填境外客户').trim();
+    const cur = customerAgg.get(custKey) || {
+      customer: custKey,
+      count: 0,
+      exportCount: 0,
+      importCount: 0,
+      cnyTotal: 0,
+      rebateCny: 0,
+    };
+    cur.count += 1;
+    if (dec.direction === 'export') cur.exportCount += 1;
+    else cur.importCount += 1;
+    cur.cnyTotal = Number((cur.cnyTotal + cnyTotal).toFixed(2));
+    cur.rebateCny = Number((cur.rebateCny + rebateCny).toFixed(2));
+    customerAgg.set(custKey, cur);
+  }
+
+  // Sheet 2: 按客户汇总统计
+  const wsSummary = wb.addWorksheet('按客户对账汇总');
+  wsSummary.columns = [
+    { header: `统计周期（${monthLabel}）`, key: 'customer', width: 32 },
+    { header: '总票数', key: 'count', width: 12 },
+    { header: '出口票数', key: 'exportCount', width: 12 },
+    { header: '进口票数', key: 'importCount', width: 12 },
+    { header: '折合人民币总货值(CNY)', key: 'cnyTotal', width: 22 },
+    { header: '预计出口退税合计(CNY)', key: 'rebateCny', width: 22 },
+  ];
+  wsSummary.getRow(1).eachCell((c) => {
+    c.fill = headerFill;
+    c.font = headerFont;
+  });
+
+  for (const row of Array.from(customerAgg.values()).sort((a, b) => b.cnyTotal - a.cnyTotal)) {
+    wsSummary.addRow(row);
+  }
+  const sumRow = wsSummary.addRow({
+    customer: '全部合计',
+    count: declarations.length,
+    exportCount: declarations.filter((d) => d.direction === 'export').length,
+    importCount: declarations.filter((d) => d.direction === 'import').length,
+    cnyTotal: Number(totalCnyAll.toFixed(2)),
+    rebateCny: Number(totalRebateAll.toFixed(2)),
+  });
+  sumRow.eachCell((c) => {
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
+    c.font = { bold: true };
+  });
+
+  const buf = await wb.xlsx.writeBuffer();
+  return Buffer.from(buf);
+}

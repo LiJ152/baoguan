@@ -15,6 +15,7 @@ import {
 import { runDeclarationAudit } from '../shared/rules/auditEngine.js';
 import { calculateDeclarationTaxes } from '../shared/tax/taxCalculator.js';
 import {
+  archiveDeclarationToHsLibrary,
   batchImportHsEntries,
   canUserAccessUpload,
   createDeclarationFromTemplate,
@@ -55,7 +56,11 @@ import {
   suggestHsWithAi,
   testAiConnection,
 } from './services/ai/aiService.js';
-import { exportDeclarationExcel } from './services/exporter/excelExporter.js';
+import {
+  exportDeclarationExcel,
+  exportFactoryInvoiceNoticeExcel,
+  exportMonthlyLedgerExcel,
+} from './services/exporter/excelExporter.js';
 import { exportSingleWindowXml } from './services/exporter/singleWindowXmlExporter.js';
 import { trainingRouter } from './routes/training.js';
 import { authRouter } from './routes/auth.js';
@@ -241,12 +246,26 @@ app.post('/api/declarations/:id/duplicate', requireAuth, (req, res) => {
   res.status(201).json(copy);
 });
 
+app.post('/api/declarations/:id/archive-to-library', requireAuth, (req, res) => {
+  try {
+    const id = String(req.params.id);
+    const stored = getDeclarationById(id, req.authUser!.id);
+    if (!stored) return res.status(404).json({ error: '报关单不存在或无权操作' });
+    const bodyDec = req.body && Array.isArray(req.body.items) ? (req.body as Declaration) : stored;
+    const summary = archiveDeclarationToHsLibrary(bodyDec);
+    const hsLibrary = searchHsLibrary();
+    res.json({ ok: true, ...summary, hsLibrary });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : '归档收录品名库失败' });
+  }
+});
+
 // ==========================================
 // 审单与税费计算
 // ==========================================
 app.post('/api/audit/rules', requireAuth, (req, res) => {
   const dec = req.body as Declaration;
-  const report = runDeclarationAudit(dec);
+  const report = runDeclarationAudit(dec, { hsLibrary: searchHsLibrary() });
   res.json(report);
 });
 
@@ -496,6 +515,51 @@ app.post('/api/declarations/export/xml', requireAuth, (req, res) => {
     res.send(Buffer.from(xml, 'utf-8'));
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : '导出单一窗口 XML 失败' });
+  }
+});
+
+app.post('/api/declarations/export/invoice-notice', requireAuth, async (req, res) => {
+  try {
+    const dec = req.body as Declaration;
+    const buffer = await exportFactoryInvoiceNoticeExcel(dec);
+    const fileName = encodeURIComponent(`工厂开票通知单_${dec.internalNo || 'export'}.xlsx`);
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${fileName}`);
+    res.send(buffer);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : '导出工厂开票通知单失败' });
+  }
+});
+
+app.get('/api/declarations/export/monthly-ledger', requireAuth, async (req, res) => {
+  try {
+    const month = typeof req.query.month === 'string' ? req.query.month.trim() : '';
+    const direction = typeof req.query.direction === 'string' ? req.query.direction.trim() : 'all';
+    const all = listDeclarations(
+      { direction: direction && direction !== 'all' ? direction : undefined },
+      req.authUser!.id
+    );
+    const filtered =
+      month && month !== 'all'
+        ? all.filter((d) => {
+            const dt = (d.declareDate || d.createdAt || '').slice(0, 7);
+            return dt === month;
+          })
+        : all;
+    const label = month && month !== 'all' ? month : '全部台账';
+    const buffer = await exportMonthlyLedgerExcel(filtered, label);
+    const fileName = encodeURIComponent(`月度报关对账汇总_${label}.xlsx`);
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${fileName}`);
+    res.send(buffer);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : '导出月度对账表失败' });
   }
 });
 

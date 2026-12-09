@@ -12,6 +12,8 @@ import {
   BookOpen,
   Ship,
   Plane,
+  Truck,
+  Download,
   BookmarkPlus,
   LayoutTemplate,
   X,
@@ -81,6 +83,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [loading, setLoading] = useState(true);
   const [direction, setDirection] = useState<string>('all');
   const [status, setStatus] = useState<string>('all');
+  const [monthFilter, setMonthFilter] = useState<string>('all');
+  const [exportingLedger, setExportingLedger] = useState(false);
   const [q, setQ] = useState('');
 
   // 极速三单合一拖放建单状态
@@ -320,9 +324,57 @@ export const Dashboard: React.FC<DashboardProps> = ({
     }
   };
 
-  const totalCount = list.length;
-  const errorDocsCount = list.filter((d) => (d.auditSummary?.errorCount || 0) > 0).length;
-  const passedCount = list.filter((d) => d.auditSummary?.passed).length;
+  const availableMonths = React.useMemo(() => {
+    const set = new Set<string>();
+    for (const d of list) {
+      const m = (d.declareDate || d.createdAt || '').slice(0, 7);
+      if (/^\d{4}-\d{2}$/.test(m)) set.add(m);
+    }
+    return Array.from(set).sort().reverse();
+  }, [list]);
+
+  const visibleList = React.useMemo(() => {
+    if (monthFilter === 'all') return list;
+    return list.filter((d) => (d.declareDate || d.createdAt || '').slice(0, 7) === monthFilter);
+  }, [list, monthFilter]);
+
+  const handleExportMonthlyLedger = async () => {
+    if (exportingLedger) return;
+    setExportingLedger(true);
+    try {
+      await api.downloadMonthlyLedger(monthFilter, direction);
+      onNotify(
+        `已导出「${monthFilter === 'all' ? '全部台账' : monthFilter}」月度报关汇总对账表 Excel`,
+        'success'
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '导出月度对账表失败', 'error');
+    } finally {
+      setExportingLedger(false);
+    }
+  };
+
+  const handleQuickStatusChange = async (
+    dec: DeclarationWithSummary,
+    nextStatus: DeclarationStatus,
+    e: React.ChangeEvent<HTMLSelectElement>
+  ) => {
+    e.stopPropagation();
+    try {
+      const { auditSummary: _omit, ...plainDec } = dec;
+      await api.updateDeclaration(dec.id, { ...plainDec, status: nextStatus });
+      setList((prev) =>
+        prev.map((item) => (item.id === dec.id ? { ...item, status: nextStatus } : item))
+      );
+      onNotify(`已将 ${dec.internalNo} 状态更新为「${STATUS_META[nextStatus].label}」`, 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '更新状态失败', 'error');
+    }
+  };
+
+  const totalCount = visibleList.length;
+  const errorDocsCount = visibleList.filter((d) => (d.auditSummary?.errorCount || 0) > 0).length;
+  const passedCount = visibleList.filter((d) => d.auditSummary?.passed).length;
 
   return (
     <div className="max-w-7xl mx-auto px-5 py-6 space-y-6">
@@ -335,6 +387,20 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            disabled={exportingLedger}
+            onClick={() => void handleExportMonthlyLedger()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg disabled:opacity-60"
+            title="按当前月份和进/出口方向导出全量业务明细与客户汇总对账表"
+          >
+            {exportingLedger ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Download className="w-4 h-4" />
+            )}
+            导出月度对账表
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -673,6 +739,19 @@ export const Dashboard: React.FC<DashboardProps> = ({
           <option value="export">仅出口报关单</option>
         </select>
         <select
+          value={monthFilter}
+          onChange={(e) => setMonthFilter(e.target.value)}
+          aria-label="按月份筛选"
+          className="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+        >
+          <option value="all">全部月份</option>
+          {availableMonths.map((m) => (
+            <option key={m} value={m}>
+              {m} 月
+            </option>
+          ))}
+        </select>
+        <select
           value={status}
           onChange={(e) => setStatus(e.target.value)}
           className="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
@@ -696,21 +775,21 @@ export const Dashboard: React.FC<DashboardProps> = ({
       <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
         {loading ? (
           <div className="p-12 text-center text-sm text-slate-600">正在加载台账数据...</div>
-        ) : list.length === 0 ? (
+        ) : visibleList.length === 0 ? (
           <div className="p-10 text-center space-y-4">
             <div className="space-y-1">
               <div className="text-sm font-bold text-slate-900">
-                {q || direction !== 'all' || status !== 'all'
+                {q || direction !== 'all' || status !== 'all' || monthFilter !== 'all'
                   ? '没有符合当前筛选条件的报关单'
-                  : '台账里还没有报关单——手头没真单也没关系，先生成 1 票样单 30 秒摸熟流程！'}
+                  : '台账里还没有报关单——直接拖入客户单据，或点下方体验样单快速熟悉！'}
               </div>
               <p className="text-xs text-slate-600">
-                {q || direction !== 'all' || status !== 'all'
+                {q || direction !== 'all' || status !== 'all' || monthFilter !== 'all'
                   ? '可清空筛选条件查看全部单据，或直接新建一票。'
-                  : '有真单可直接把发票/箱单/提单拖进上方虚线框；想先体验点右侧「生成 1 票仿真体验样单」，随时可删。'}
+                  : '有真单可直接把发票/箱单/运单拖进上方虚线框；想先体验点右侧「生成 1 票仿真体验样单」，随时可删。'}
               </p>
             </div>
-            {!q && direction === 'all' && status === 'all' && (
+            {!q && direction === 'all' && status === 'all' && monthFilter === 'all' && (
               <div className="flex flex-wrap items-center justify-center gap-3">
                 <button
                   type="button"
@@ -737,10 +816,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </div>
         ) : (
           <div className="divide-y divide-slate-100">
-            {list.map((dec) => {
+            {visibleList.map((dec) => {
               const summary = dec.auditSummary;
               const statusBadge = STATUS_META[dec.status] || STATUS_META.draft;
               const totalAmt = dec.items.reduce((s, it) => s + (Number(it.totalPrice) || 0), 0);
+              const isRoad = (dec.transportMode || '').includes('公路');
               return (
                 <div
                   key={dec.id}
@@ -761,16 +841,36 @@ export const Dashboard: React.FC<DashboardProps> = ({
                       <span className="font-mono font-bold text-slate-900 text-sm">
                         {dec.internalNo}
                       </span>
-                      <span className={`px-2 py-0.5 text-xs font-medium rounded-full ${statusBadge.cls}`}>
-                        {statusBadge.label}
-                      </span>
+                      <select
+                        value={dec.status}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) =>
+                          void handleQuickStatusChange(dec, e.target.value as DeclarationStatus, e)
+                        }
+                        aria-label={`修改 ${dec.internalNo} 状态`}
+                        className={`px-2 py-0.5 text-xs font-semibold rounded-full border border-transparent hover:border-slate-300 cursor-pointer focus:outline-none ${statusBadge.cls}`}
+                      >
+                        {Object.entries(STATUS_META).map(([k, v]) => (
+                          <option key={k} value={k} className="bg-white text-slate-900">
+                            {v.label}
+                          </option>
+                        ))}
+                      </select>
                       <span className="text-xs text-slate-600 inline-flex items-center gap-1">
-                        {dec.transportMode.includes('航空') ? (
+                        {isRoad ? (
+                          <Truck className="w-3.5 h-3.5 text-blue-600" />
+                        ) : dec.transportMode.includes('航空') ? (
                           <Plane className="w-3.5 h-3.5" />
                         ) : (
                           <Ship className="w-3.5 h-3.5" />
                         )}
-                        {dec.blNo ? `提单: ${dec.blNo}` : '未填提单号'}
+                        {dec.blNo
+                          ? `${isRoad ? '舱单/运单' : '提单'}: ${dec.blNo}`
+                          : isRoad
+                            ? dec.vesselName
+                              ? `车牌: ${dec.vesselName}`
+                              : '公路陆运'
+                            : '未填提单号'}
                       </span>
                     </div>
                     <div className="text-sm text-slate-700 font-medium">

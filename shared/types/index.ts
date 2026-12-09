@@ -159,6 +159,11 @@ export interface HsLibraryEntry {
   legalUnit1: string;
   legalUnit2?: string;
   declarationElements: string[]; // 规范申报要素列表
+  defaultSpecModel?: string; // 公司历史真单核准的完整规范申报要素串（下次原样带出）
+  lastUnitPrice?: number; // 最近一次历史核准单价（用于审价波动预警）
+  lastCurrency?: string; // 最近一次历史核准币制
+  exportRebateRate?: number; // 出口退税率 %
+  customerTag?: string; // 关联老客户标签
   riskTips?: string;
   usageCount: number;
   updatedAt: string;

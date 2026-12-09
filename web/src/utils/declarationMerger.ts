@@ -53,11 +53,48 @@ export function mergeExtractionIntoDeclaration(
   }
 
   const hsLibrary = options.hsLibrary || [];
+  const customerHint = String(
+    nextHeader.overseasConsignor || prev.overseasConsignor || ''
+  )
+    .trim()
+    .toLowerCase();
+
+  const findBestCompanyHs = (rawHs: string, rawName: string, rawEn: string): HsLibraryEntry | undefined => {
+    const nameNorm = rawName.trim().toLowerCase();
+    const enNorm = rawEn.trim().toLowerCase();
+    // 1. 优先命中本公司同客户 + 同品名历史归档记录（100% 稳定复原历史核准编码与规范要素）
+    if (customerHint && nameNorm) {
+      const exactCust = hsLibrary.find(
+        (h) =>
+          h.customerTag &&
+          customerHint.includes(h.customerTag.toLowerCase()) &&
+          h.name.trim().toLowerCase() === nameNorm
+      );
+      if (exactCust) return exactCust;
+    }
+    // 2. 精确命中本公司同中文品名或英文品名（且优先有历史沉淀 defaultSpecModel / 使用次数高）
+    if (nameNorm) {
+      const exactName = hsLibrary.find((h) => h.name.trim().toLowerCase() === nameNorm);
+      if (exactName) return exactName;
+    }
+    if (enNorm.length >= 4) {
+      const exactEn = hsLibrary.find((h) => (h.enName || '').trim().toLowerCase() === enNorm);
+      if (exactEn) return exactEn;
+    }
+    // 3. 命中同 10 位 HS 编码
+    if (rawHs.length >= 10) {
+      const exactHs = hsLibrary.find((h) => h.hsCode === rawHs);
+      if (exactHs) return exactHs;
+    }
+    return undefined;
+  };
+
   const mappedItems: DeclarationItem[] =
     items && items.length > 0
       ? items.map((it, idx) => {
-          const cleanHs = String(it.hsCode || '').replace(/\s+/g, '');
-          const matchedHs = hsLibrary.find((h) => h.hsCode === cleanHs);
+          const rawHs = String(it.hsCode || '').replace(/\s+/g, '');
+          const matchedHs = findBestCompanyHs(rawHs, String(it.name || ''), String(it.enName || ''));
+          const cleanHs = matchedHs?.hsCode || rawHs;
           const qtyNum = Number(it.qty) || 1;
           const unitStr = it.unit || matchedHs?.legalUnit1 || '件';
           const legalUnit1 = matchedHs?.legalUnit1 || it.legalUnit1 || '千克';
@@ -66,13 +103,20 @@ export function mergeExtractionIntoDeclaration(
             ? Number(it.netWeight || it.legalQty1 || qtyNum) || 1
             : qtyNum;
           const cTaxRate = matchedHs?.consumptionTaxRate ?? Number(it.consumptionTaxRate || 0);
+          const bestSpec = matchedHs?.defaultSpecModel?.trim() || it.specModel || '';
+          const bestRebate =
+            typeof matchedHs?.exportRebateRate === 'number'
+              ? matchedHs.exportRebateRate
+              : typeof it.exportRebateRate === 'number'
+                ? it.exportRebateRate
+                : undefined;
           return {
             id: `item-ai-${Date.now()}-${idx}`,
             itemNo: idx + 1,
             hsCode: cleanHs,
             name: it.name || matchedHs?.name || '待确认品名',
             enName: it.enName || matchedHs?.enName || '',
-            specModel: it.specModel || '',
+            specModel: bestSpec,
             qty: qtyNum,
             unit: unitStr,
             legalQty1: computedLegalQty1,
@@ -95,13 +139,12 @@ export function mergeExtractionIntoDeclaration(
             dutyMode: '照章征税',
             mfnDutyRate: matchedHs ? matchedHs.mfnDutyRate : Number(it.mfnDutyRate) || 0,
             vatRate: matchedHs ? matchedHs.vatRate : Number(it.vatRate ?? 13),
-            exportRebateRate:
-              typeof it.exportRebateRate === 'number' ? it.exportRebateRate : undefined,
+            exportRebateRate: bestRebate,
             consumptionTaxRate: cTaxRate,
             consumptionTaxMode: cTaxRate > 0 ? 'ad_valorem' : 'none',
             regulatoryConditions: matchedHs?.regulatoryConditions || it.regulatoryConditions || '',
             quarantineCategories: matchedHs?.quarantineCategories || it.quarantineCategories || '',
-            aiConfidence: it.aiConfidence,
+            aiConfidence: matchedHs?.defaultSpecModel ? 0.99 : it.aiConfidence,
           };
         })
       : prev.items;

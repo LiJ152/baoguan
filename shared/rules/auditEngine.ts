@@ -3,6 +3,7 @@ import {
   AuditReport,
   AuditSeverity,
   Declaration,
+  HsLibraryEntry,
   REGULATORY_CONDITION_DESC,
   QUARANTINE_CATEGORY_DESC,
 } from '../types/index.js';
@@ -59,10 +60,18 @@ const SENSITIVE_KEYWORD_RULES: Array<{
   },
 ];
 
+export interface AuditEngineOptions {
+  /** 公司已核准历史品名库：用于熟手审价风控（对比同品名历史申报单价波动超 ±25%） */
+  hsLibrary?: HsLibraryEntry[];
+}
+
 /**
- * 中国海关报关单核心审单硬规则引擎（20+ 条高确定性规则）
+ * 中国海关报关单核心审单硬规则引擎（25+ 条高确定性规则，覆盖新手纠错与熟手隐性防雷）
  */
-export function runDeclarationAudit(declaration: Declaration): AuditReport {
+export function runDeclarationAudit(
+  declaration: Declaration,
+  options?: AuditEngineOptions
+): AuditReport {
   const issues: AuditIssue[] = [];
   let seq = 1;
 
@@ -749,7 +758,83 @@ export function runDeclarationAudit(declaration: Declaration): AuditReport {
           );
         }
       }
+
+      // 7.5 熟手隐性防雷：公斤单价极端异常检测（常由小数点错位或重量单位填错引起）
+      const fx = Number(declaration.exchangeRate) || 7.2;
+      if (item.netWeight > 0 && item.totalPrice > 0) {
+        const cnyPerKg = (Number(item.totalPrice) * fx) / Number(item.netWeight);
+        const isHighTechOrPrecious = /(芯片|晶圆|集成电路|光刻|黄金|白银|铂|钻石|首饰|精密传感器|镜头)/i.test(
+          combinedText
+        );
+        if (cnyPerKg < 0.5) {
+          push(
+            `ABNORMAL_KG_PRICE_LOW_${idx}`,
+            'warning',
+            '金额核对',
+            `${label}：折算公斤单价过低（约 ¥${cnyPerKg.toFixed(2)}/KG）`,
+            `按当前总价与净重折算仅 ¥${cnyPerKg.toFixed(2)}/KG，明显低于常见工业品/消费品区间，极易触发海关审价质疑或录错币制/小数点。`,
+            '请重点核对单价是否漏打零、净重是否把克(g)误填成千克(KG)或币制选错。',
+            `${prefix}.unitPrice`,
+            item.itemNo
+          );
+        } else if (cnyPerKg > 50000 && !isHighTechOrPrecious) {
+          push(
+            `ABNORMAL_KG_PRICE_HIGH_${idx}`,
+            'warning',
+            '金额核对',
+            `${label}：折算公斤单价过高（约 ¥${Math.round(cnyPerKg).toLocaleString('zh-CN')}/KG）`,
+            `按当前总价与净重折算达 ¥${Math.round(cnyPerKg).toLocaleString('zh-CN')}/KG，疑似净重少填零或总价多打一位。`,
+            '请核实该项分项净重(KG)与总价是否多/少录入小数点。',
+            `${prefix}.netWeight`,
+            item.itemNo
+          );
+        }
+      }
+
+      // 7.6 熟手审价防雷：对比本公司历史归档单价，波动超 ±25% 发出预警
+      if (options?.hsLibrary && options.hsLibrary.length > 0 && item.unitPrice > 0) {
+        const cleanHs = (item.hsCode || '').replace(/\D/g, '');
+        const normName = (item.name || '').trim().toLowerCase();
+        const itemCurr = (item.currency || declaration.currency || 'USD').toUpperCase();
+        const hist = options.hsLibrary.find(
+          (h) =>
+            h.lastUnitPrice &&
+            h.lastUnitPrice > 0 &&
+            (h.lastCurrency || 'USD').toUpperCase() === itemCurr &&
+            ((cleanHs.length >= 8 && h.hsCode.startsWith(cleanHs.slice(0, 8)) && h.name.trim().toLowerCase() === normName) ||
+              (normName.length >= 2 && h.name.trim().toLowerCase() === normName))
+        );
+        if (hist && hist.lastUnitPrice) {
+          const diffPct = ((Number(item.unitPrice) - hist.lastUnitPrice) / hist.lastUnitPrice) * 100;
+          if (Math.abs(diffPct) >= 25) {
+            const dirWord = diffPct > 0 ? '偏高' : '偏低';
+            push(
+              `PRICE_DEVIATION_WARN_${idx}`,
+              'warning',
+              '金额核对',
+              `${label}：申报单价较公司历史记录${dirWord} ${Math.abs(diffPct).toFixed(1)}%`,
+              `本次申报单价 ${item.unitPrice} ${itemCurr}，本公司历史归档单价为 ${hist.lastUnitPrice} ${itemCurr}。大幅波动易触发海关价格质疑/磋商。`,
+              '如系规格升级、原材料涨跌或客户折扣导致，请提前备好合同、付款水单与价格说明；如系手误请及时修正。',
+              `${prefix}.unitPrice`,
+              item.itemNo
+            );
+          }
+        }
+      }
     });
+
+    // 7.9 熟手硬红灯：单一窗口单票报关单上限 50 项商品校验
+    if (declaration.items.length > 50) {
+      push(
+        'OVER_50_ITEMS',
+        'error',
+        '规范申报',
+        `商品项数超过单一窗口 50 项上限（当前 ${declaration.items.length} 项）`,
+        `中国国际贸易单一窗口每票报关单最多允许申报 50 项商品，当前共有 ${declaration.items.length} 项，直接上传会被系统拒收。`,
+        '请点击明细上方「合并同类项」缩减项数，或直接点击「超50项一键拆单」拆成两票独立申报。',
+        'items'
+      );
+    }
 
     // 8. 各商品项净重合计 vs 表头总净重校验
     const roundedSumNet = round2(sumItemNetWeight);

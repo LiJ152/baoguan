@@ -300,6 +300,20 @@ export const api = {
     return request<Declaration>(`/api/declarations/${id}/duplicate`, { method: 'POST' });
   },
 
+  archiveDeclarationToLibrary(id: string, declaration: Declaration) {
+    return request<{
+      ok: boolean;
+      createdCount: number;
+      updatedCount: number;
+      skippedCount: number;
+      hsLibrary: HsLibraryEntry[];
+    }>(`/api/declarations/${id}/archive-to-library`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(declaration),
+    });
+  },
+
   auditRules(declaration: Declaration) {
     return request<AuditReport>('/api/audit/rules', {
       method: 'POST',
@@ -392,6 +406,44 @@ export const api = {
     const a = document.createElement('a');
     a.href = url;
     a.download = `单一窗口导入报文_${declaration.internalNo || 'export'}.xml`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+
+  async downloadInvoiceNotice(declaration: Declaration) {
+    const res = await fetch('/api/declarations/export/invoice-notice', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(declaration),
+    });
+    if (!res.ok) throw new Error('导出工厂开票通知单失败');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `工厂开票通知单_${declaration.internalNo || 'export'}.xlsx`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+
+  async downloadMonthlyLedger(month = 'all', direction = 'all') {
+    const sp = new URLSearchParams();
+    if (month && month !== 'all') sp.set('month', month);
+    if (direction && direction !== 'all') sp.set('direction', direction);
+    const res = await fetch(`/api/declarations/export/monthly-ledger?${sp.toString()}`, {
+      credentials: 'same-origin',
+    });
+    if (!res.ok) throw new Error('导出月度对账汇总表失败');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `月度报关对账汇总_${month === 'all' ? '全部' : month}.xlsx`;
     document.body.appendChild(a);
     a.click();
     a.remove();

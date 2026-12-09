@@ -20,6 +20,7 @@ import {
   Menu,
   X,
   Compass,
+  Briefcase,
 } from 'lucide-react';
 import {
   AppSettings,
@@ -139,9 +140,37 @@ export const App: React.FC = () => {
   const [currentUser, setCurrentUser] = useState<PublicUser | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [uiMode, setUiMode] = useState<'pro' | 'training'>(() =>
+    typeof window !== 'undefined' && window.localStorage.getItem('tg_ui_mode') === 'training'
+      ? 'training'
+      : 'pro'
+  );
 
-  const [tab, setTab] = useState<NavTab>('map');
+  const [tab, setTab] = useState<NavTab>(() =>
+    typeof window !== 'undefined' && window.localStorage.getItem('tg_ui_mode') === 'training'
+      ? 'map'
+      : 'tools'
+  );
   const [toolSubTab, setToolSubTab] = useState<ToolSubTab>('free_dashboard');
+
+  const switchUiMode = (nextMode: 'pro' | 'training') => {
+    setUiMode(nextMode);
+    try {
+      window.localStorage.setItem('tg_ui_mode', nextMode);
+    } catch {
+      // ignore
+    }
+    setMobileNavOpen(false);
+    if (nextMode === 'pro') {
+      setToolSubTab('free_dashboard');
+      setTab('tools');
+      refreshHs();
+      notify('已切换到「熟手实战工作台」，隐藏新手教学入口', 'info');
+    } else {
+      setTab('map');
+      notify('已切换到「新人培训区」，随时可从左下角返回实战工作台', 'info');
+    }
+  };
   const [activeLessonId, setActiveLessonId] = useState<string>('lesson-1');
   const [customLessonPair, setCustomLessonPair] = useState<{
     lesson: TrainingLesson;
@@ -394,8 +423,8 @@ export const App: React.FC = () => {
       items: [
         {
           key: 'free_dashboard',
-          label: '真单台账 · 识单',
-          shortTip: '真单台账 · AI 识单与照抄底稿',
+          label: '实战单证台账',
+          shortTip: '实战单证台账 · 极速洗单与月度对账',
           icon: FileSpreadsheet,
           active: (tab === 'tools' && toolSubTab === 'free_dashboard') || tab === 'free_workspace',
           onClick: () =>
@@ -407,8 +436,8 @@ export const App: React.FC = () => {
         },
         {
           key: 'hs',
-          label: '2026 HS 税则库',
-          shortTip: '2026 全量 HS 税则与公司库',
+          label: '公司品名与税则库',
+          shortTip: '公司历史核准品名库 + 2026 全量税则库',
           icon: Search,
           active: tab === 'tools' && toolSubTab === 'hs',
           onClick: () =>
@@ -432,55 +461,59 @@ export const App: React.FC = () => {
         },
       ],
     },
-    {
-      title: '新手实训',
-      items: [
-        {
-          key: 'workflow',
-          label: '报关全流程',
-          shortTip: '陆运/海运/空运 · 进/出口 6 套实战流程清单与排序小测',
-          icon: Compass,
-          active: tab === 'workflow',
-          onClick: () => navigateAndCloseMobile(() => setTab('workflow')),
-        },
-        {
-          key: 'map',
-          label: '8 关阶梯实训',
-          shortTip: '8 关阶梯实训与随机题库',
-          icon: GraduationCap,
-          active:
-            tab === 'map' ||
-            tab === 'training' ||
-            tab === 'custom_lesson' ||
-            tab === 'random_drill',
-          onClick: () => navigateAndCloseMobile(() => setTab('map')),
-        },
-        {
-          key: 'hs_quiz',
-          label: 'HS 归类快训营',
-          shortTip: 'HS 归类限时快训营',
-          icon: Zap,
-          active: tab === 'hs_quiz',
-          onClick: () => navigateAndCloseMobile(() => setTab('hs_quiz')),
-        },
-        {
-          key: 'crisis_drill',
-          label: '口岸应急演练',
-          shortTip: '查验 / 退单 / 改单口岸应急演练',
-          icon: ShieldAlert,
-          active: tab === 'crisis_drill',
-          onClick: () => navigateAndCloseMobile(() => setTab('crisis_drill')),
-        },
-        {
-          key: 'knowledge',
-          label: '查词与错题本',
-          shortTip: '报关流程、外贸词典与错题本',
-          icon: BookOpenCheck,
-          active: tab === 'knowledge',
-          onClick: () => navigateAndCloseMobile(() => setTab('knowledge')),
-        },
-      ],
-    },
+    ...(uiMode === 'training'
+      ? [
+          {
+            title: '新手实训',
+            items: [
+              {
+                key: 'workflow',
+                label: '报关全流程',
+                shortTip: '陆运/海运/空运 · 进/出口 6 套实战流程清单与排序小测',
+                icon: Compass,
+                active: tab === 'workflow',
+                onClick: () => navigateAndCloseMobile(() => setTab('workflow')),
+              },
+              {
+                key: 'map',
+                label: '8 关阶梯实训',
+                shortTip: '8 关阶梯实训与随机题库',
+                icon: GraduationCap,
+                active:
+                  tab === 'map' ||
+                  tab === 'training' ||
+                  tab === 'custom_lesson' ||
+                  tab === 'random_drill',
+                onClick: () => navigateAndCloseMobile(() => setTab('map')),
+              },
+              {
+                key: 'hs_quiz',
+                label: 'HS 归类快训营',
+                shortTip: 'HS 归类限时快训营',
+                icon: Zap,
+                active: tab === 'hs_quiz',
+                onClick: () => navigateAndCloseMobile(() => setTab('hs_quiz')),
+              },
+              {
+                key: 'crisis_drill',
+                label: '口岸应急演练',
+                shortTip: '查验 / 退单 / 改单口岸应急演练',
+                icon: ShieldAlert,
+                active: tab === 'crisis_drill',
+                onClick: () => navigateAndCloseMobile(() => setTab('crisis_drill')),
+              },
+              {
+                key: 'knowledge',
+                label: '查词与错题本',
+                shortTip: '报关流程、外贸词典与错题本',
+                icon: BookOpenCheck,
+                active: tab === 'knowledge',
+                onClick: () => navigateAndCloseMobile(() => setTab('knowledge')),
+              },
+            ],
+          },
+        ]
+      : []),
     {
       title: '系统与管理',
       items: [
@@ -518,20 +551,33 @@ export const App: React.FC = () => {
       >
         <button
           type="button"
-          onClick={() => navigateAndCloseMobile(() => setTab('map'))}
-          title="返回通关学院首页"
+          onClick={() =>
+            navigateAndCloseMobile(() => {
+              if (uiMode === 'pro') {
+                setToolSubTab('free_dashboard');
+                setTab('tools');
+              } else {
+                setTab('map');
+              }
+            })
+          }
+          title={uiMode === 'pro' ? '返回实战单证台账' : '返回新人培训首页'}
           className={`flex items-center gap-2.5 text-left min-w-0 ${collapsed ? 'justify-center' : ''}`}
         >
           <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-blue-400 to-blue-600 flex items-center justify-center shadow-sm ring-1 ring-white/20 shrink-0">
-            <GraduationCap className="w-4.5 h-4.5 text-white" />
+            {uiMode === 'pro' ? (
+              <Briefcase className="w-4.5 h-4.5 text-white" />
+            ) : (
+              <GraduationCap className="w-4.5 h-4.5 text-white" />
+            )}
           </div>
           {!collapsed && (
             <div className="min-w-0">
               <div className="font-bold text-base tracking-wide leading-tight text-white truncate">
-                通关学院
+                {uiMode === 'pro' ? '通关工作台' : '通关学院'}
               </div>
               <div className="text-xs text-blue-100/90 leading-tight truncate">
-                报关实战与实训平台
+                {uiMode === 'pro' ? '陆运实战制单与对账' : '新人实训与流程沙盘'}
               </div>
             </div>
           )}
@@ -606,10 +652,32 @@ export const App: React.FC = () => {
         ))}
       </nav>
 
-      {/* 底部个人中心、AI 状态与退出 */}
+      {/* 底部模式切换、个人中心、AI 状态与退出 */}
       <div className="border-t border-white/10 p-2.5 shrink-0 space-y-1.5">
         {!collapsed ? (
           <>
+            <button
+              type="button"
+              onClick={() => switchUiMode(uiMode === 'pro' ? 'training' : 'pro')}
+              className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/18 text-blue-100 hover:text-white border border-white/10 transition-colors"
+              title={
+                uiMode === 'pro'
+                  ? '展开 8 关阶梯实训、陆运流程沙盘、词典与应急演练'
+                  : '收起教学菜单，回归纯净熟手制单台账'
+              }
+            >
+              <span className="inline-flex items-center gap-1.5 truncate">
+                {uiMode === 'pro' ? (
+                  <GraduationCap className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                ) : (
+                  <Briefcase className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                )}
+                {uiMode === 'pro' ? '切到新人培训区' : '返回熟手工作台'}
+              </span>
+              <span className="text-[11px] px-1.5 py-0.5 rounded bg-white/15 text-white shrink-0">
+                切换
+              </span>
+            </button>
             <button
               type="button"
               onClick={() => navigateAndCloseMobile(() => setTab('profile'))}
@@ -657,6 +725,19 @@ export const App: React.FC = () => {
           </>
         ) : (
           <div className="flex flex-col items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => switchUiMode(uiMode === 'pro' ? 'training' : 'pro')}
+              title={uiMode === 'pro' ? '切到新人培训区' : '返回熟手工作台'}
+              aria-label={uiMode === 'pro' ? '切到新人培训区' : '返回熟手工作台'}
+              className="p-2 rounded-xl text-blue-100 hover:text-white hover:bg-white/15 transition-colors"
+            >
+              {uiMode === 'pro' ? (
+                <GraduationCap className="w-4 h-4 text-amber-300" />
+              ) : (
+                <Briefcase className="w-4 h-4 text-emerald-300" />
+              )}
+            </button>
             <button
               type="button"
               onClick={() => navigateAndCloseMobile(() => setTab('profile'))}
@@ -707,11 +788,22 @@ export const App: React.FC = () => {
         </button>
         <button
           type="button"
-          onClick={() => setTab('map')}
+          onClick={() => {
+            if (uiMode === 'pro') {
+              setToolSubTab('free_dashboard');
+              setTab('tools');
+            } else {
+              setTab('map');
+            }
+          }}
           className="flex items-center gap-2 font-bold text-sm text-white"
         >
-          <GraduationCap className="w-4.5 h-4.5 text-blue-300" />
-          通关学院
+          {uiMode === 'pro' ? (
+            <Briefcase className="w-4.5 h-4.5 text-blue-300" />
+          ) : (
+            <GraduationCap className="w-4.5 h-4.5 text-blue-300" />
+          )}
+          {uiMode === 'pro' ? '通关工作台' : '通关学院'}
         </button>
         <button
           type="button"
@@ -889,10 +981,13 @@ export const App: React.FC = () => {
           <Workspace
             declarationId={activeDecId}
             isAdmin={isAdmin}
+            uiMode={uiMode}
             settings={settings}
             hsLibrary={hsLibrary}
             autoOpenCopyGuide={Boolean(workspaceLaunchOpts.autoOpenCopyGuide)}
             initialMissingToConfirm={workspaceLaunchOpts.missingToConfirm}
+            onRefreshHsLibrary={() => refreshHs()}
+            onSwitchDeclaration={(nextId) => setActiveDecId(nextId)}
             onBack={() => {
               setWorkspaceLaunchOpts({});
               setToolSubTab('free_dashboard');

@@ -28,6 +28,14 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Layers,
+  Scale,
+  Calculator,
+  ClipboardPaste,
+  Share2,
+  Database,
+  Scissors,
+  ReceiptText,
 } from 'lucide-react';
 import {
   AppSettings,
@@ -54,14 +62,26 @@ import {
   enrichItemsFromTariff2026,
   mergeExtractionIntoDeclaration,
 } from '../utils/declarationMerger';
+import {
+  allocateNetWeight,
+  buildRoadHandoverSummary,
+  fixPriceRoundingDiff,
+  mergeDuplicateItems,
+  parseTabularItemsPaste,
+  splitDeclarationByCustomsLimit,
+} from '@shared/utils/itemTools.js';
+import { copyTextReliable } from '../utils/clipboard';
 
 interface WorkspaceProps {
   declarationId: string;
   isAdmin?: boolean;
+  uiMode?: 'pro' | 'training';
   settings: AppSettings | null;
   hsLibrary: HsLibraryEntry[];
   autoOpenCopyGuide?: boolean;
   initialMissingToConfirm?: string[];
+  onRefreshHsLibrary?: () => void;
+  onSwitchDeclaration?: (nextId: string) => void;
   onBack: () => void;
   onAskMentor?: (displayQuestion: string, question: string, summary: string) => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
@@ -91,10 +111,13 @@ function getIssueAckKey(issue: AuditIssue): string {
 export const Workspace: React.FC<WorkspaceProps> = ({
   declarationId,
   isAdmin = false,
+  uiMode = 'pro',
   settings,
   hsLibrary,
   autoOpenCopyGuide = false,
   initialMissingToConfirm,
+  onRefreshHsLibrary,
+  onSwitchDeclaration,
   onBack,
   onAskMentor,
   onNotify,
@@ -102,6 +125,10 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   const [dec, setDec] = useState<Declaration | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [archivingLib, setArchivingLib] = useState(false);
+  const [splittingDecl, setSplittingDecl] = useState(false);
+  const [showPasteModal, setShowPasteModal] = useState(false);
+  const [pasteText, setPasteText] = useState('');
   const [showLeftPanel, setShowLeftPanel] = useState(true);
   const [mobilePane, setMobilePane] = useState<'docs' | 'form' | 'audit'>('form');
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
@@ -267,8 +294,8 @@ export const Workspace: React.FC<WorkspaceProps> = ({
 
   const ruleAudit = useMemo(() => {
     if (!dec) return null;
-    return runDeclarationAudit(dec);
-  }, [dec]);
+    return runDeclarationAudit(dec, { hsLibrary });
+  }, [dec, hsLibrary]);
 
   const combinedIssues = useMemo(() => {
     if (!ruleAudit) return [];
@@ -428,6 +455,172 @@ export const Workspace: React.FC<WorkspaceProps> = ({
     } catch (err) {
       onNotify(err instanceof Error ? err.message : '导出单一窗口 XML 失败', 'error');
     }
+  };
+
+  const handleExportInvoiceNotice = async () => {
+    try {
+      await api.downloadInvoiceNotice(dec);
+      onNotify('已导出《工厂增值税开票通知单（出口退税核对）》Excel，可直接发给工厂会计', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '导出工厂开票通知单失败', 'error');
+    }
+  };
+
+  const handleCopyRoadHandover = async () => {
+    const summary = buildRoadHandoverSummary(dec);
+    const ok = await copyTextReliable(summary);
+    if (ok) {
+      onNotify('已复制发给车行/口岸报关行的陆运微信交接摘要，可直接粘进群里', 'success');
+    } else {
+      onNotify('浏览器未授权剪贴板，请检查权限后重试', 'error');
+    }
+  };
+
+  const handleArchiveToLibrary = async () => {
+    if (archivingLib) return;
+    setArchivingLib(true);
+    try {
+      await api.updateDeclaration(dec.id, dec);
+      const res = await api.archiveDeclarationToLibrary(dec.id, dec);
+      onRefreshHsLibrary?.();
+      onNotify(
+        `已归档沉淀进公司品名库：新增 ${res.createdCount} 项、更新 ${res.updatedCount} 项${res.skippedCount > 0 ? `（跳过 ${res.skippedCount} 项无完整编码商品）` : ''}，下次传同类货优先 100% 自动带出！`,
+        'success'
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '归档收录品名库失败', 'error');
+    } finally {
+      setArchivingLib(false);
+    }
+  };
+
+  const handleMergeDuplicateItems = () => {
+    const { items: nextItems, mergedCount } = mergeDuplicateItems(dec.items);
+    if (mergedCount === 0) {
+      onNotify('未发现可合并的同类重复商品项（按 HS编码 + 品名 + 单位 + 币制比对）', 'info');
+      return;
+    }
+    setDec((prev) => (prev ? { ...prev, items: nextItems } : prev));
+    onNotify(`已一键合并 ${mergedCount} 行重复商品，现剩 ${nextItems.length} 项并已重算加权单价`, 'success');
+  };
+
+  const handleAllocateNetWeight = () => {
+    if (!dec.netWeight || dec.netWeight <= 0) {
+      onNotify('请先在表头填写「净重(KG)」，再一键按货值分摊到各项商品', 'info');
+      return;
+    }
+    if (dec.items.length === 0) {
+      onNotify('当前没有商品明细可分摊', 'info');
+      return;
+    }
+    const nextItems = allocateNetWeight(dec.items, dec.netWeight, 'value');
+    setDec((prev) => (prev ? { ...prev, items: nextItems } : prev));
+    onNotify(`已按货值比例将总净重 ${dec.netWeight} KG 精准分摊到 ${nextItems.length} 项商品（0 尾差）`, 'success');
+  };
+
+  const handleFixRoundingDiff = () => {
+    const { items: nextItems, fixedCount } = fixPriceRoundingDiff(dec.items, 'keep_total');
+    if (fixedCount === 0) {
+      onNotify('所有商品行的「单价 × 数量 = 总价」均已对齐，无需拉平', 'info');
+      return;
+    }
+    setDec((prev) => (prev ? { ...prev, items: nextItems } : prev));
+    onNotify(`已以发票总价为准，自动反算高精度单价并拉平 ${fixedCount} 行金额尾差`, 'success');
+  };
+
+  const handleBatchSyncCountries = () => {
+    if (dec.items.length === 0) return;
+    const isExp = dec.direction === 'export';
+    const defOrigin = isExp ? '中国' : dec.originOrDestCountry || dec.tradeCountry || '';
+    const defDest = isExp ? dec.originOrDestCountry || dec.tradeCountry || '' : '中国';
+    const nextItems = dec.items.map((it) => ({
+      ...it,
+      originCountry: defOrigin || it.originCountry,
+      destinationCountry: defDest || it.destinationCountry,
+      currency: dec.currency || it.currency,
+    }));
+    setDec((prev) => (prev ? { ...prev, items: nextItems } : prev));
+    onNotify(`已将表头币制（${dec.currency}）与国别批量同步至全部 ${nextItems.length} 项商品`, 'success');
+  };
+
+  const handleSplitOver50Items = async () => {
+    if (dec.items.length <= 50 || splittingDecl) return;
+    const parts = splitDeclarationByCustomsLimit(dec, 50);
+    if (parts.length <= 1) return;
+    const confirmed = window.confirm(
+      `当前单据共 ${dec.items.length} 项，超过单一窗口 50 项上限。\n确定自动拆分为 ${parts.length} 票报关单（本单保留前 50 项为 ${parts[0].internalNo}，其余自动生成 ${parts.length - 1} 票续单保存在台账）吗？`
+    );
+    if (!confirmed) return;
+    setSplittingDecl(true);
+    try {
+      const [firstPart, ...restParts] = parts;
+      const savedFirst = await api.updateDeclaration(dec.id, firstPart);
+      setDec(savedFirst);
+      let firstExtraId = '';
+      for (const extra of restParts) {
+        const { id: _ignoreId, createdAt: _c, updatedAt: _u, ...payload } = extra;
+        const created = await api.createDeclaration(payload);
+        if (!firstExtraId) firstExtraId = created.id;
+      }
+      onNotify(
+        `拆单完成！本单已保留前 50 项（${savedFirst.internalNo}），并已在台账生成 ${restParts.length} 票续单`,
+        'success'
+      );
+      if (firstExtraId && onSwitchDeclaration && window.confirm('拆单已完成并保存，是否现在跳转查看拆分出来的第 2 票续单？')) {
+        onSwitchDeclaration(firstExtraId);
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '超 50 项拆单失败', 'error');
+    } finally {
+      setSplittingDecl(false);
+    }
+  };
+
+  const handleConfirmExcelPaste = async () => {
+    if (!pasteText.trim()) {
+      onNotify('请先在文本框里粘贴从 Excel 复制的多行商品明细', 'info');
+      return;
+    }
+    const isExp = dec.direction === 'export';
+    const rawItems = parseTabularItemsPaste(pasteText, {
+      currency: dec.currency || 'USD',
+      originCountry: isExp ? '中国' : dec.originOrDestCountry || '',
+      destinationCountry: isExp ? dec.originOrDestCountry || '' : '中国',
+      startItemNo: dec.items.length + 1,
+    });
+    if (rawItems.length === 0) {
+      onNotify('未能解析出有效商品行，请确认每行至少包含「品名 + 数量 + 单价/总价」且用 Tab 或逗号分隔', 'error');
+      return;
+    }
+    // 优先匹配公司历史私库自动带出 10 位 HS 码与规范要素
+    const matchedItems = rawItems.map((it) => {
+      const normName = it.name.trim().toLowerCase();
+      const hit = hsLibrary.find(
+        (h) =>
+          (it.hsCode && h.hsCode === it.hsCode) ||
+          (normName.length >= 2 && h.name.trim().toLowerCase() === normName)
+      );
+      if (!hit) return it;
+      return {
+        ...it,
+        hsCode: it.hsCode || hit.hsCode,
+        specModel: it.specModel || hit.defaultSpecModel || '',
+        legalUnit1: hit.legalUnit1 || it.legalUnit1,
+        mfnDutyRate: hit.mfnDutyRate,
+        vatRate: hit.vatRate,
+        exportRebateRate: hit.exportRebateRate ?? it.exportRebateRate,
+        regulatoryConditions: hit.regulatoryConditions || it.regulatoryConditions,
+      };
+    });
+    const nextDec: Declaration = {
+      ...dec,
+      items: [...dec.items, ...matchedItems].map((it, i) => ({ ...it, itemNo: i + 1 })),
+    };
+    const enriched = await enrichItemsFromTariff2026(nextDec, hsLibrary);
+    setDec(enriched);
+    setPasteText('');
+    setShowPasteModal(false);
+    onNotify(`已从表格成功导入 ${matchedItems.length} 行商品，并已自动匹配公司库与 2026 税则库`, 'success');
   };
 
   const handleAiDeepAudit = async () => {
@@ -1090,7 +1283,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
               <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
             </button>
             {moreMenuOpen && (
-              <div className="absolute right-0 mt-1.5 w-60 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-40">
+              <div className="absolute right-0 mt-1.5 w-64 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-40">
                 <button
                   type="button"
                   onClick={() => {
@@ -1115,6 +1308,26 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                   type="button"
                   onClick={() => {
                     setMoreMenuOpen(false);
+                    void handleExportInvoiceNotice();
+                  }}
+                  className="w-full px-3.5 py-2 text-left text-xs font-medium text-teal-800 hover:bg-teal-50 flex items-center gap-2"
+                >
+                  <ReceiptText className="w-3.5 h-3.5 text-teal-600 shrink-0" /> 导出工厂开票通知单（出口退税核对）
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    void handleCopyRoadHandover();
+                  }}
+                  className="w-full px-3.5 py-2 text-left text-xs font-medium text-slate-800 hover:bg-slate-50 flex items-center gap-2"
+                >
+                  <Share2 className="w-3.5 h-3.5 text-blue-600 shrink-0" /> 复制发车行/报关行微信交接摘要
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
                     setShowDraftModal(true);
                   }}
                   className="w-full px-3.5 py-2 text-left text-xs font-medium text-slate-800 hover:bg-slate-50 flex items-center gap-2"
@@ -1122,6 +1335,17 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                   <Printer className="w-3.5 h-3.5 text-slate-600 shrink-0" /> 预览 / 打印标准草单
                 </button>
                 <div className="my-1 border-t border-slate-100" />
+                <button
+                  type="button"
+                  disabled={archivingLib}
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    void handleArchiveToLibrary();
+                  }}
+                  className="w-full px-3.5 py-2 text-left text-xs font-semibold text-indigo-800 hover:bg-indigo-50 flex items-center gap-2 disabled:opacity-60"
+                >
+                  <Database className="w-3.5 h-3.5 text-indigo-600 shrink-0" /> 归档并沉淀进公司品名库（下次秒出）
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -1150,8 +1374,8 @@ export const Workspace: React.FC<WorkspaceProps> = ({
         </div>
       </div>
 
-      {/* 极简「4 步办单自动导航条」：新人顺着亮灯步骤点完就能稳妥录单 */}
-      {(() => {
+      {/* 极简「4 步办单自动导航条」：仅在新人培训模式下显示，熟手实战模式隐藏省出垂直空间 */}
+      {uiMode === 'training' && (() => {
         const step1Done =
           dec.items.length > 0 &&
           Boolean(
@@ -2182,18 +2406,101 @@ export const Workspace: React.FC<WorkspaceProps> = ({
 
           {/* 二、商品明细列表区 */}
           <section data-field="items" className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold text-slate-900">
-                二、商品明细与规范申报（共 {dec.items.length} 项）
-              </h2>
-              <button
-                type="button"
-                onClick={addItem}
-                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg border border-blue-200"
-              >
-                <Plus className="w-3.5 h-3.5" /> 新增商品项
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-bold text-slate-900">
+                  二、商品明细与规范申报（共 {dec.items.length} 项）
+                </h2>
+                {dec.items.length > 50 && (
+                  <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-red-100 text-red-700 border border-red-200">
+                    超单一窗口 50 项上限
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowPasteModal(true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-50 hover:bg-slate-100 rounded-lg border border-slate-200"
+                  title="从 Excel / WPS 直接复制多行商品明细批量粘贴导入"
+                >
+                  <ClipboardPaste className="w-3.5 h-3.5 text-blue-600" /> Excel 多行粘贴
+                </button>
+                <button
+                  type="button"
+                  onClick={addItem}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg border border-blue-200"
+                >
+                  <Plus className="w-3.5 h-3.5" /> 新增商品项
+                </button>
+              </div>
             </div>
+
+            {/* 熟手批量洗单与一键凑平工具条 */}
+            {dec.items.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 rounded-lg bg-slate-50 border border-slate-200/80 px-2.5 py-2 text-xs">
+                <span className="text-slate-600 font-semibold mr-1">快捷洗单：</span>
+                <button
+                  type="button"
+                  onClick={handleMergeDuplicateItems}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 font-medium"
+                  title="按 HS编码 + 品名 + 单位合并重复项并重算加权单价"
+                >
+                  <Layers className="w-3 h-3" /> 合并同类项
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAllocateNetWeight}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 font-medium"
+                  title="将表头总净重按货值比例精准分摊到各项（0 尾差）"
+                >
+                  <Scale className="w-3 h-3" /> 按货值分摊净重
+                </button>
+                <button
+                  type="button"
+                  onClick={handleFixRoundingDiff}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 font-medium"
+                  title="以发票总价为准反算高精度单价，一键消除 0.01 尾差"
+                >
+                  <Calculator className="w-3 h-3" /> 一键平金额尾差
+                </button>
+                <button
+                  type="button"
+                  onClick={handleBatchSyncCountries}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 font-medium"
+                  title="将表头币制与起运/运抵国批量同步到全部商品行"
+                >
+                  <RefreshCw className="w-3 h-3" /> 同步币制国别
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyRoadHandover()}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-200 font-medium"
+                  title="一键复制发给车行或口岸报关行的陆运微信交接消息"
+                >
+                  <Share2 className="w-3 h-3" /> 复制车行交接
+                </button>
+                <button
+                  type="button"
+                  disabled={archivingLib}
+                  onClick={() => void handleArchiveToLibrary()}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 font-semibold disabled:opacity-60"
+                  title="将本单已核准的 10 位编码、规范要素和单价归档沉淀进公司库"
+                >
+                  <Database className="w-3 h-3" /> {archivingLib ? '收录中...' : '收录进公司库'}
+                </button>
+                {dec.items.length > 50 && (
+                  <button
+                    type="button"
+                    disabled={splittingDecl}
+                    onClick={() => void handleSplitOver50Items()}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-red-600 hover:bg-red-700 text-white! font-semibold shadow-xs disabled:opacity-60"
+                  >
+                    <Scissors className="w-3 h-3" /> {splittingDecl ? '拆单中...' : '超50项一键拆单'}
+                  </button>
+                )}
+              </div>
+            )}
 
             {dec.items.length === 0 ? (
               <div className="p-8 text-center text-xs text-slate-600 border border-dashed border-slate-200 rounded-lg">
@@ -3109,6 +3416,57 @@ export const Workspace: React.FC<WorkspaceProps> = ({
         }
         onNotify={onNotify}
       />
+
+      {/* 弹窗 5：Excel / WPS 多行商品快速粘贴导入 */}
+      {showPasteModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
+          <div className="w-full max-w-2xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Excel / WPS 多行商品快速粘贴导入</h3>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  直接从客户表格选中多行 Ctrl+C 粘贴到下方（自动跳过空行和小计行，自动匹配公司库与 2026 税则库）
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPasteModal(false)}
+                className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-200"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
+              <div className="text-xs text-slate-600 bg-blue-50/70 border border-blue-200 rounded-lg px-3 py-2">
+                支持常见列顺序（Tab 或逗号分隔）：<span className="font-mono font-semibold text-slate-800">品名  HS编码(选填)  规格型号(选填)  数量  单位  单价  总价(选填)  净重KG(选填)</span>
+              </div>
+              <textarea
+                rows={8}
+                value={pasteText}
+                onChange={(e) => setPasteText(e.target.value)}
+                placeholder={'示例（直接从 Excel 复制粘贴）：\n不锈钢法兰盘\t7307210000\t304不锈钢|工业管道用\t200\t个\t12.5\t2500\t180\n精密伺服电机\t8501520000\t交流伺服|750W\t10\t台\t320\t3200\t65'}
+                className="w-full border border-slate-300 rounded-xl p-3 text-xs font-mono focus:outline-none focus:border-blue-500"
+              />
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowPasteModal(false)}
+                  className="px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleConfirmExcelPaste()}
+                  className="px-4 py-2 rounded-lg text-xs font-semibold text-white! bg-[#0f294a] hover:bg-blue-900"
+                >
+                  解析并导入明细
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -257,6 +257,23 @@ function initSchema() {
     `);
   }
 
+  // 幂等扩充 hs_library 熟手历史沉淀字段（不丢老数据）
+  if (!tableHasColumn('hs_library', 'default_spec_model')) {
+    db.exec("ALTER TABLE hs_library ADD COLUMN default_spec_model TEXT DEFAULT ''");
+  }
+  if (!tableHasColumn('hs_library', 'last_unit_price')) {
+    db.exec('ALTER TABLE hs_library ADD COLUMN last_unit_price REAL DEFAULT 0');
+  }
+  if (!tableHasColumn('hs_library', 'last_currency')) {
+    db.exec("ALTER TABLE hs_library ADD COLUMN last_currency TEXT DEFAULT 'USD'");
+  }
+  if (!tableHasColumn('hs_library', 'export_rebate_rate')) {
+    db.exec('ALTER TABLE hs_library ADD COLUMN export_rebate_rate REAL');
+  }
+  if (!tableHasColumn('hs_library', 'customer_tag')) {
+    db.exec("ALTER TABLE hs_library ADD COLUMN customer_tag TEXT DEFAULT ''");
+  }
+
   // 创建核心查询索引
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_sessions_user ON user_sessions(user_id);
@@ -527,6 +544,14 @@ function mapHsRow(r: Record<string, unknown>): HsLibraryEntry {
     legalUnit1: String(r.legal_unit1 || '千克'),
     legalUnit2: String(r.legal_unit2 || ''),
     declarationElements: JSON.parse(String(r.declaration_elements || '[]')),
+    defaultSpecModel: String(r.default_spec_model || ''),
+    lastUnitPrice: Number(r.last_unit_price || 0) || undefined,
+    lastCurrency: String(r.last_currency || '') || undefined,
+    exportRebateRate:
+      r.export_rebate_rate !== null && r.export_rebate_rate !== undefined
+        ? Number(r.export_rebate_rate)
+        : undefined,
+    customerTag: String(r.customer_tag || ''),
     riskTips: String(r.risk_tips || ''),
     usageCount: Number(r.usage_count || 0),
     updatedAt: String(r.updated_at || ''),
@@ -541,7 +566,7 @@ export function searchHsLibrary(q?: string): HsLibraryEntry[] {
   if (!q?.trim()) return all;
   const tokens = q.trim().toLowerCase().split(/\s+/);
   return all.filter((entry) => {
-    const haystack = `${entry.hsCode} ${entry.name} ${entry.enName || ''} ${entry.keywords}`.toLowerCase();
+    const haystack = `${entry.hsCode} ${entry.name} ${entry.enName || ''} ${entry.keywords} ${entry.customerTag || ''}`.toLowerCase();
     return tokens.every((t) => haystack.includes(t));
   });
 }
@@ -566,6 +591,15 @@ export function upsertHsEntry(entry: Partial<HsLibraryEntry> & { hsCode: string;
     declarationElements: Array.isArray(entry.declarationElements)
       ? entry.declarationElements
       : ['品牌类型', '出口享惠情况', '用途', '材质', '品牌(中文或外文名称)', '型号'],
+    defaultSpecModel: entry.defaultSpecModel?.trim() || '',
+    lastUnitPrice:
+      typeof entry.lastUnitPrice === 'number' && entry.lastUnitPrice > 0
+        ? entry.lastUnitPrice
+        : undefined,
+    lastCurrency: entry.lastCurrency?.trim().toUpperCase() || '',
+    exportRebateRate:
+      typeof entry.exportRebateRate === 'number' ? entry.exportRebateRate : undefined,
+    customerTag: entry.customerTag?.trim() || '',
     riskTips: entry.riskTips?.trim() || '',
     usageCount: Number(entry.usageCount ?? 0),
     updatedAt: now,
@@ -575,8 +609,10 @@ export function upsertHsEntry(entry: Partial<HsLibraryEntry> & { hsCode: string;
     `INSERT INTO hs_library (
       id, hs_code, name, en_name, keywords, mfn_duty_rate, general_duty_rate,
       vat_rate, consumption_tax_rate, regulatory_conditions, quarantine_categories,
-      legal_unit1, legal_unit2, declaration_elements, risk_tips, usage_count, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      legal_unit1, legal_unit2, declaration_elements, default_spec_model,
+      last_unit_price, last_currency, export_rebate_rate, customer_tag,
+      risk_tips, usage_count, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       hs_code = excluded.hs_code,
       name = excluded.name,
@@ -591,6 +627,11 @@ export function upsertHsEntry(entry: Partial<HsLibraryEntry> & { hsCode: string;
       legal_unit1 = excluded.legal_unit1,
       legal_unit2 = excluded.legal_unit2,
       declaration_elements = excluded.declaration_elements,
+      default_spec_model = excluded.default_spec_model,
+      last_unit_price = excluded.last_unit_price,
+      last_currency = excluded.last_currency,
+      export_rebate_rate = excluded.export_rebate_rate,
+      customer_tag = excluded.customer_tag,
       risk_tips = excluded.risk_tips,
       usage_count = excluded.usage_count,
       updated_at = excluded.updated_at`
@@ -609,12 +650,100 @@ export function upsertHsEntry(entry: Partial<HsLibraryEntry> & { hsCode: string;
     normalized.legalUnit1,
     normalized.legalUnit2 ?? '',
     JSON.stringify(normalized.declarationElements),
+    normalized.defaultSpecModel ?? '',
+    normalized.lastUnitPrice ?? 0,
+    normalized.lastCurrency ?? '',
+    normalized.exportRebateRate ?? null,
+    normalized.customerTag ?? '',
     normalized.riskTips ?? '',
     normalized.usageCount,
     normalized.updatedAt
   );
 
   return normalized;
+}
+
+/**
+ * 熟手核心沉淀引擎：将已审好/核准的真实报关单商品批量归档进公司共享品名库。
+ * 下次再传同类货品时，优先 100% 复用公司历史核准的 10 位 HS 编码、规范申报要素与历史单价基线。
+ */
+export function archiveDeclarationToHsLibrary(declaration: Declaration): {
+  createdCount: number;
+  updatedCount: number;
+  skippedCount: number;
+} {
+  let createdCount = 0;
+  let updatedCount = 0;
+  let skippedCount = 0;
+  const customerTag = (declaration.overseasConsignor || '').trim().slice(0, 40);
+
+  db.exec('BEGIN TRANSACTION');
+  try {
+    for (const item of declaration.items || []) {
+      const cleanHs = String(item.hsCode || '').replace(/\D/g, '');
+      const cleanName = String(item.name || '').trim();
+      if (cleanHs.length < 8 || !cleanName) {
+        skippedCount += 1;
+        continue;
+      }
+
+      const existingRow = db
+        .prepare(
+          'SELECT * FROM hs_library WHERE hs_code = ? AND lower(trim(name)) = lower(trim(?)) LIMIT 1'
+        )
+        .get(cleanHs, cleanName) as Record<string, unknown> | undefined;
+
+      const existing = existingRow ? mapHsRow(existingRow) : undefined;
+      const mergedKeywords = Array.from(
+        new Set(
+          [
+            ...(existing?.keywords || '').split(/[\s,，]+/),
+            cleanName,
+            item.enName || '',
+            customerTag,
+          ]
+            .map((s) => s.trim())
+            .filter(Boolean)
+        )
+      ).join(' ');
+
+      upsertHsEntry({
+        id: existing?.id,
+        hsCode: cleanHs,
+        name: cleanName,
+        enName: item.enName?.trim() || existing?.enName || '',
+        keywords: mergedKeywords,
+        mfnDutyRate: item.mfnDutyRate ?? existing?.mfnDutyRate ?? 0,
+        generalDutyRate: existing?.generalDutyRate ?? 0,
+        vatRate: item.vatRate ?? existing?.vatRate ?? 13,
+        consumptionTaxRate: item.consumptionTaxRate ?? existing?.consumptionTaxRate ?? 0,
+        regulatoryConditions: item.regulatoryConditions || existing?.regulatoryConditions || '',
+        quarantineCategories: item.quarantineCategories || existing?.quarantineCategories || '',
+        legalUnit1: item.legalUnit1 || existing?.legalUnit1 || '千克',
+        legalUnit2: item.legalUnit2 || existing?.legalUnit2 || '',
+        declarationElements: existing?.declarationElements,
+        defaultSpecModel: item.specModel?.trim() || existing?.defaultSpecModel || '',
+        lastUnitPrice: Number(item.unitPrice) > 0 ? Number(item.unitPrice) : existing?.lastUnitPrice,
+        lastCurrency: (item.currency || declaration.currency || existing?.lastCurrency || 'USD').toUpperCase(),
+        exportRebateRate:
+          typeof item.exportRebateRate === 'number'
+            ? item.exportRebateRate
+            : existing?.exportRebateRate,
+        customerTag: customerTag || existing?.customerTag || '',
+        riskTips: existing?.riskTips || '',
+        usageCount: (existing?.usageCount || 0) + 1,
+      });
+
+      if (existing) updatedCount += 1;
+      else createdCount += 1;
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  return { createdCount, updatedCount, skippedCount };
 }
 
 export function incrementHsUsage(id: string): void {
